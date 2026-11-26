@@ -38,6 +38,9 @@ namespace MailKit {
 	/// </remarks>
 	public class FetchRequest : IFetchRequest
 	{
+		// The offline reader may lose interest between supplemental preview commands.
+		internal Func<bool>? ContinuePreviewFetch { get; set; }
+
 		/// <summary>
 		/// Initializes a new instance of the <see cref="FetchRequest"/> class.
 		/// </summary>

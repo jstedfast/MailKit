@@ -48,10 +48,12 @@
   <ItemGroup>
     <ProjectReference Include="..\submodules\MimeKit\MimeKit\MimeKit.csproj" />
     <ProjectReference Include="..\MailKit\MailKit.csproj" />
+    <ProjectReference Include="..\MailKit.Net.Imap.Offline\MailKit.Net.Imap.Offline.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <Compile Include="..\samples\ImapClientDemo\ImapClientDemo\ImapSession.cs" Link="Samples\ImapSession.cs" />
+    <Compile Include="..\samples\OfflineImapReader\ReaderParts.cs" Link="Samples\ReaderParts.cs" />
     <Compile Include="..\samples\ImapClientDemo\ImapClientDemo\MailboxPage.cs" Link="Samples\MailboxPage.cs" />
     <Compile Include="..\samples\ImapClientDemo\ImapClientDemo\OAuthSignIn.cs" Link="Samples\OAuthSignIn.cs" />
   </ItemGroup>

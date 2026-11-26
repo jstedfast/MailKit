@@ -5912,18 +5912,6 @@ namespace MailKit.Net.Imap {
 				return copied;
 			}
 
-			if (!Engine.Capabilities.Contains (ImapCapability.UidPlus)) {
-				var indexes = GetIndexes (uids, cancellationToken);
-
-				request.OnStarted (this, uids);
-
-				MoveTo (indexes, new MoveRequest (destination), cancellationToken);
-
-				request.OnCompleted (this, UniqueIdMap.Empty);
-
-				return UniqueIdMap.Empty;
-			}
-
 			UniqueIdSet? dest = null;
 			UniqueIdSet? src = null;
 
@@ -6029,18 +6017,6 @@ namespace MailKit.Net.Imap {
 				request.OnCompleted (this, copied);
 
 				return copied;
-			}
-
-			if (!Engine.Capabilities.Contains (ImapCapability.UidPlus)) {
-				var indexes = await GetIndexesAsync (uids, cancellationToken).ConfigureAwait (false);
-
-				request.OnStarted (this, uids);
-
-				await MoveToAsync (indexes, new MoveRequest (destination), cancellationToken).ConfigureAwait (false);
-
-				request.OnCompleted (this, UniqueIdMap.Empty);
-
-				return UniqueIdMap.Empty;
 			}
 
 			UniqueIdSet? dest = null;

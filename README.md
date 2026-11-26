@@ -24,6 +24,52 @@
 
 MailKit is a cross-platform mail client library built on top of [MimeKit](https://github.com/jstedfast/MimeKit).
 
+The separate `MailKit.Net.Imap.Offline` preview project adds persistent IMAP account views and an offline
+operation journal. Core MailKit does not depend on SQLite. To use the preview, open one private
+directory per remote account:
+
+```csharp
+using var account = new OfflineImapAccount (cacheDirectory, stableAccountId);
+await account.DiscoverFoldersAsync (authenticatedImapClient, cancellationToken);
+var inbox = account.GetSnapshot ().Folders.Single (folder => folder.FullName == "INBOX");
+await account.RefreshFolderAsync (authenticatedImapClient, inbox.Key, cancellationToken);
+var unread = account.Search (inbox.Key, SearchQuery.NotSeen).Matches;
+
+if (unread.Count > 0) {
+    account.QueueAddFlags (unread.Select (message => message.Key), MessageFlags.Seen); // One offline transaction.
+    await account.ReplayAsync (authenticatedImapClient, cancellationToken); // Once online.
+}
+```
+
+`GetSnapshot`, `GetSummaries`, `OpenContent` and `Search` never connect to the server. An absent
+body is not an empty message: download it with `DownloadMessageAsync` while online. Local search
+reports undecidable messages separately; `SearchAsync` can consult the server. For background
+refresh, pass an authenticated connection factory to `OfflineImapSyncOptions` and cancel `RunAsync`
+before disposing the account. Set `FirstPageOrder` and `FirstPageSize` on the options to cache the
+watched folder's first page before synchronizing its remaining messages and the other folders.
+The [OfflineImapReader console sample](samples/OfflineImapReader) demonstrates read-only
+folder browsing and a text pager that fetches the plain-text part, or converts the HTML part
+to text. In the pager, press `a` to list attachments and `s` to save the selected one to a
+path you supply. Listing attachments does not download them. Do not share the worker connection with other callers.
+Instead, a reading pane can call
+`await account.GetMessageAsync (messageKey, selectionToken)` for a parsed message.
+`OpenContent (messageKey)` reads the original bytes from the cache without downloading them.
+For a part-oriented reader, select a body or attachment from the cached body structure
+and call `GetBodyPartAsync (messageKey, part)`. `GetCachedBodyPartAsync` never downloads:
+it returns null for a cache miss, not for an empty part. An individually cached part
+does not make the original message available offline.
+Cancel the old selection's token when switching messages, and check that the selection is still
+current before displaying the result. Canceling one pane's wait does not cancel another pane's
+download. Cached bodies can be opened even when the worker is stopped.
+
+The SQLite database contains authoritative **pending edits**, not just disposable summaries.
+Uncertain operations block replay until the application inspects the server and calls
+`ResolveOperation`. In particular, never confirm that an append was not applied solely because
+its acknowledgement was lost. `TrimContent` will not evict journal payloads. Back up or move
+the entire closed account directory; keep it private (metadata and MIME are plaintext by default).
+The default .NET Framework provider uses Windows' `winsqlite3.dll`; on other runtimes the SQLite
+bundle must support the deployment's native architecture.
+
 **Supported platforms:** .NET 8.0 and later, .NET Framework 4.6.2 and later, and any platform that implements
 .NET Standard 2.0 or 2.1 (such as Mono, .NET MAUI and Unity).
 

@@ -40,7 +40,7 @@ namespace MailKit {
 	/// </remarks>
 	public static class MessageSorter
 	{
-		class MessageComparer<T> : IComparer<T> where T : IMessageSummary
+		internal sealed class MessageComparer<T> : IComparer<T> where T : IMessageSummary
 		{
 			readonly IList<OrderBy> orderBy;
 
@@ -166,7 +166,7 @@ namespace MailKit {
 			#endregion
 		}
 
-		static MessageSummaryItems GetMessageSummaryItems (IList<OrderBy> orderBy)
+		internal static MessageSummaryItems GetMessageSummaryItems (IList<OrderBy> orderBy)
 		{
 			var items = MessageSummaryItems.None;
 

@@ -67,6 +67,9 @@ namespace MailKit.Net.Imap {
 
 		readonly ImapAuthenticationSecretDetector detector = new ImapAuthenticationSecretDetector ();
 		readonly ImapEngine engine;
+
+		internal bool Utf8MailboxNames => engine.UTF8Enabled;
+
 		SslCertificateValidationInfo? sslValidationInfo;
 		int timeout = 2 * 60 * 1000;
 		string? identifier;
@@ -2243,6 +2246,11 @@ namespace MailKit.Net.Imap {
 
 				return engine.Inbox!;
 			}
+		}
+
+		internal bool TryGetCachedFolder (string encodedName, [NotNullWhen (true)] out ImapFolder? folder)
+		{
+			return engine.TryGetCachedFolder (encodedName, out folder);
 		}
 
 		/// <summary>
