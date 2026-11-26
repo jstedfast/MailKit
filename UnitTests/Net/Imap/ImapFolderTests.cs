@@ -2586,9 +2586,8 @@ namespace UnitTests.Net.Imap {
 				commands.Add (new ImapReplayCommand ("A00000011 UID EXPUNGE 1:3,5,7:9,11:14,26:29,31,34,41:43,50\r\n", "gmail.uid-expunge.txt"));
 				commands.Add (new ImapReplayCommand ("A00000012 LOGOUT\r\n", "gmail.logout.txt"));
 			} else {
-				commands.Add (new ImapReplayCommand ("A00000009 SEARCH UID 1:3,5,7:9,11:14,26:29,31,34,41:43,50\r\n", "gmail.get-indexes.txt"));
-				commands.Add (new ImapReplayCommand ("A00000010 MOVE 1:21 \"Archived Messages\"\r\n", "gmail.uid-move.txt"));
-				commands.Add (new ImapReplayCommand ("A00000011 LOGOUT\r\n", "gmail.logout.txt"));
+				commands.Add (new ImapReplayCommand ("A00000009 UID MOVE 1:3,5,7:9,11:14,26:29,31,34,41:43,50 \"Archived Messages\"\r\n", "gmail.uid-expunge.txt"));
+				commands.Add (new ImapReplayCommand ("A00000010 LOGOUT\r\n", "gmail.logout.txt"));
 			}
 
 			return commands;

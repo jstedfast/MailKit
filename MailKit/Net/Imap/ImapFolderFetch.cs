@@ -116,10 +116,12 @@ namespace MailKit.Net.Imap
 		class FetchSummaryContext
 		{
 			public readonly List<IMessageSummary> Messages;
+			public readonly Func<bool>? ContinuePreviewFetch;
 
-			public FetchSummaryContext (int capacity)
+			public FetchSummaryContext (int capacity, IFetchRequest request)
 			{
 				Messages = new List<IMessageSummary> (capacity);
+				ContinuePreviewFetch = (request as FetchRequest)?.ContinuePreviewFetch;
 			}
 
 			// Returns the matching list position, or the bitwise complement of the insertion position.
@@ -1040,6 +1042,9 @@ namespace MailKit.Net.Imap
 		void FetchPreviewText (FetchSummaryContext sctx, Dictionary<string, UniqueIdSet> bodies, int octets, CancellationToken cancellationToken)
 		{
 			foreach (var pair in bodies) {
+				if (sctx.ContinuePreviewFetch?.Invoke () == false)
+					break;
+
 				var ic = QueueFetchPreviewTextCommand (sctx, pair, octets, cancellationToken);
 				var ctx = (FetchPreviewTextContext) ic.UserData!;
 
@@ -1056,6 +1061,9 @@ namespace MailKit.Net.Imap
 		async Task FetchPreviewTextAsync (FetchSummaryContext sctx, Dictionary<string, UniqueIdSet> bodies, int octets, CancellationToken cancellationToken)
 		{
 			foreach (var pair in bodies) {
+				if (sctx.ContinuePreviewFetch?.Invoke () == false)
+					break;
+
 				var ic = QueueFetchPreviewTextCommand (sctx, pair, octets, cancellationToken);
 				var ctx = (FetchPreviewTextContext) ic.UserData!;
 
@@ -1280,7 +1288,7 @@ namespace MailKit.Net.Imap
 				return Array.Empty<IMessageSummary> ();
 
 			var command = CreateFetchCommand (uids, request, out bool previewText);
-			var ctx = new FetchSummaryContext (EstimateInitialCapacity (uids));
+			var ctx = new FetchSummaryContext (EstimateInitialCapacity (uids), request);
 
 			MessageExpunged += ctx.OnMessageExpunged;
 
@@ -1376,7 +1384,7 @@ namespace MailKit.Net.Imap
 				return Array.Empty<IMessageSummary> ();
 
 			var command = CreateFetchCommand (uids, request, out bool previewText);
-			var ctx = new FetchSummaryContext (EstimateInitialCapacity (uids));
+			var ctx = new FetchSummaryContext (EstimateInitialCapacity (uids), request);
 
 			MessageExpunged += ctx.OnMessageExpunged;
 
@@ -1439,7 +1447,7 @@ namespace MailKit.Net.Imap
 
 			var command = string.Format ("FETCH {0} {1}{2}\r\n", set, query, changedSince);
 			var ic = new ImapCommand (Engine, cancellationToken, this, command);
-			var ctx = new FetchSummaryContext (indexes.Count);
+			var ctx = new FetchSummaryContext (indexes.Count, request);
 
 			ic.RegisterUntaggedHandler ("FETCH", UntaggedFetchSummaryItemsHandler);
 			ic.UserData = ctx;
@@ -1657,7 +1665,7 @@ namespace MailKit.Net.Imap
 
 			var command = string.Format ("FETCH {0} {1}{2}\r\n", set, query, changedSince);
 			var ic = new ImapCommand (Engine, cancellationToken, this, command);
-			var ctx = new FetchSummaryContext (capacity);
+			var ctx = new FetchSummaryContext (capacity, request);
 
 			ic.RegisterUntaggedHandler ("FETCH", UntaggedFetchSummaryItemsHandler);
 			ic.UserData = ctx;

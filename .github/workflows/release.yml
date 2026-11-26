@@ -143,6 +143,19 @@ jobs:
         if-no-files-found: error
         path: MailKit.${{ steps.release_version.outputs.version }}.nupkg
 
+    # Keep the independent preview available for interoperability checks without
+    # promoting it as part of the signed/published MailKit release.
+    - name: Pack offline preview for evaluation
+      shell: pwsh
+      run: dotnet pack MailKit.Net.Imap.Offline\MailKit.Net.Imap.Offline.csproj -c Release --no-build -o offline-preview
+
+    - name: Upload offline evaluation package
+      uses: actions/upload-artifact@v7
+      with:
+        name: OfflinePreview
+        if-no-files-found: error
+        path: offline-preview/*.nupkg
+
   sign:
     needs: build
     runs-on: windows-latest

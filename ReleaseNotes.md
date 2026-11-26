@@ -1,5 +1,34 @@
 # Release Notes
 
+## Unreleased
+
+### Offline IMAP preview
+
+UID-based moves now use `UID MOVE` on servers advertising MOVE even without UIDPLUS.
+The result is an empty UID mapping if the server does not return COPYUID.
+
+`OfflineImapAccount.RemoveExpungedUids` updates cached source memberships after a confirmed
+move or expunge without synchronizing the entire mailbox.
+
+`OfflineImapQuerySnapshot.GetPageAsync` now reuses the selected mailbox instead of sending
+another `EXAMINE` before fetching summaries. It still checks the mailbox identity and UIDVALIDITY.
+
+An overload of `OfflineImapAccount.ReplayFlagChangesAsync` lets clients refresh mailbox
+counts between confirmed flag batches, including after verification of an interrupted STORE.
+Clients can also yield between batches to download a selected message, then resume the remaining edits.
+
+Folder discovery in the deferred SQLite IMAP cache now reconciles hierarchy changes without loading
+unrelated message summaries when there are no pending journal entries.
+
+`OfflineImapAccount.SeedMessageUids` now maps a bounded batch of server UIDs to durable
+membership keys for offline edits without downloading messages or marking envelopes or flags as cached.
+For a newly discovered mailbox, verify its UIDVALIDITY with `OpenReadOnlyFolderAsync` before seeding.
+
+`ReplayFlagChangesAsync` replays queued flag deltas, checks interrupted STORE outcomes and rolls
+back edits refused by a read-only mailbox. Existing `ReplayAsync` conflict handling is unchanged.
+`QueueFlagDelta` records explicit user edits without a stale MODSEQ precondition or replacing
+other flags. Cached messages and summaries expose `IsSeen` separately from unknown flags.
+
 ## MailKit 5.1.0 (2026-12-09)
 
 MailKit now depends on `MimeKit.Core` 5.1.0. See the

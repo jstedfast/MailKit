@@ -76,6 +76,11 @@ jobs:
         run: |
           & ./scripts/test.ps1 -Configuration "$env:BUILD_CONFIGURATION" -GenerateCodeCoverage "$env:GENERATE_CODE_COVERAGE"
 
+      - name: Exercise packaged offline journal recovery
+        if: runner.os == 'Windows' && matrix.build-configuration == 'Release'
+        shell: pwsh
+        run: ./scripts/test-offline-recovery.ps1
+
       - name: Upload unit test results
         id: upload_test_results
         uses: actions/upload-artifact@v7
