@@ -39,6 +39,98 @@ namespace UnitTests {
 	public class BodyPartTests
 	{
 		[Test]
+		public void TestBodyPartIterator ()
+		{
+			var root = new BodyPartMultipart (new ContentType ("multipart", "related"), "");
+			var attached = new BodyPartMessage (new ContentType ("message", "rfc822"), "1");
+			var alternative = new BodyPartMultipart (new ContentType ("multipart", "alternative"), "1");
+			var html = new BodyPartText (new ContentType ("text", "html"), "1.1");
+			var empty = new BodyPartMessage (attached.ContentType, "2");
+			var image = new BodyPartBasic (new ContentType ("image", "png"), "3");
+			root.BodyParts.Add (attached);
+			attached.Body = alternative;
+			alternative.BodyParts.Add (html);
+			root.BodyParts.Add (empty);
+			root.BodyParts.Add (image);
+
+			var iter = new BodyPartIterator (root);
+			var parts = new List<BodyPart> ();
+			var paths = new List<string> ();
+			foreach (var part in iter) {
+				parts.Add (part);
+				paths.Add (iter.PathSpecifier);
+			}
+			Assert.That (parts, Is.EqualTo (new BodyPart[] { root, attached, alternative, html, empty, image }));
+			Assert.That (paths, Is.EqualTo (new[] { "0", "1", "1.0", "1.1", "2", "3" }));
+			for (int i = 0; i < parts.Count; i++) {
+				Assert.That (iter.MoveTo (paths[i]), Is.True);
+				Assert.That (iter.Current, Is.SameAs (parts[i]));
+			}
+			Assert.That (iter.MoveTo ("1.1"), Is.True);
+			Assert.That (iter.Current.PartSpecifier, Is.EqualTo ("1.1"));
+			Assert.That (iter.CurrentMessage, Is.SameAs (attached));
+			Assert.That (iter.Parent, Is.SameAs (alternative));
+			Assert.That (iter.Index, Is.Zero);
+			Assert.That (iter.Depth, Is.EqualTo (3));
+			Assert.That (iter.GetAncestor (3), Is.SameAs (root));
+			Assert.That (iter.MoveTo ("1"), Is.True);
+			iter.SkipChildren ();
+			Assert.That (iter.MoveNext (), Is.True);
+			Assert.That (iter.Current, Is.SameAs (empty));
+			Assert.That (iter.Index, Is.EqualTo (1));
+			Assert.That (iter.MoveTo ("2.1"), Is.False);
+			Assert.That (iter.MoveNext (), Is.False);
+			iter.Reset ();
+			Assert.That (iter.MoveNext (), Is.True);
+			Assert.That (iter.Parent, Is.Null);
+			Assert.That (iter.Index, Is.EqualTo (-1));
+			iter.SkipChildren ();
+			Assert.That (iter.MoveNext (), Is.False);
+		}
+
+		[Test]
+		public void TestBodyPartIteratorDeepMessageBodies ()
+		{
+			const int depth = 32768;
+			var leaf = new BodyPartText (new ContentType ("text", "plain"), "original");
+			var type = new ContentType ("message", "rfc822");
+			BodyPart body = leaf;
+			for (int i = 0; i < depth; i++)
+				body = new BodyPartMessage (type, "") { Body = body };
+
+			var iter = new BodyPartIterator (body);
+			int visited = 0;
+			while (iter.MoveNext ())
+				visited++;
+			Assert.That (visited, Is.EqualTo (depth + 1));
+			string path = string.Join (".", Enumerable.Repeat ("1", depth + 1));
+			Assert.That (iter.MoveTo (path), Is.True);
+			Assert.That (iter.Current, Is.SameAs (leaf));
+			Assert.That (iter.Current.PartSpecifier, Is.EqualTo ("original"));
+			Assert.That (iter.PathSpecifier, Is.EqualTo (path));
+			Assert.That (iter.GetAncestor (depth), Is.SameAs (body));
+			Assert.That (iter.Index, Is.EqualTo (-1));
+			Assert.That (iter.MoveNext (), Is.False);
+		}
+
+		[Test]
+		public void TestBodyPartIteratorInvalidPosition ()
+		{
+			Assert.Throws<ArgumentNullException> (() => new BodyPartIterator (null));
+			var iter = new BodyPartIterator (new BodyPartText (new ContentType ("text", "plain"), ""));
+			Assert.Throws<InvalidOperationException> (() => _ = iter.Current);
+			Assert.Throws<InvalidOperationException> (() => iter.SkipChildren ());
+			Assert.Throws<ArgumentNullException> (() => iter.MoveTo (null));
+			Assert.Throws<ArgumentException> (() => iter.MoveTo (""));
+			Assert.Throws<FormatException> (() => iter.MoveTo ("1..2"));
+			Assert.That (iter.MoveTo ("1"), Is.True);
+			Assert.Throws<ArgumentOutOfRangeException> (() => iter.GetAncestor (0));
+			Assert.Throws<ArgumentOutOfRangeException> (() => iter.GetAncestor (1));
+			Assert.That (iter.MoveTo ("0"), Is.False);
+			Assert.Throws<InvalidOperationException> (() => _ = iter.PathSpecifier);
+		}
+
+		[Test]
 		public void TestBodyPartBasic ()
 		{
 			var uri = new Uri ("https://www.nationalgeographic.com/travel/contests/photographer-of-the-year-2018/wallpapers/week-9-nature/2/");

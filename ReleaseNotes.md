@@ -2,6 +2,10 @@
 
 ## MailKit 5.1.0 (unreleased)
 
+* Added `BodyPartIterator` to walk an IMAP body structure without recursion, inspect
+  enclosing parts, and skip subtrees such as attached messages
+  ([#2040](https://github.com/jstedfast/MailKit/issues/2040)).
+
 * Validate header field names and encode header and annotation names as IMAP
   arguments so punctuation in a name is not interpreted as command syntax.
 
