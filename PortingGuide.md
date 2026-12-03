@@ -10,6 +10,14 @@ depends on MimeKit 5.0, which has its own
 [release notes](https://github.com/jstedfast/MimeKit/blob/master/ReleaseNotes.md) and porting
 notes. Port MimeKit usage at the same time.
 
+## Updating from 5.0 to 5.1
+
+If you sort fetched summaries by `OrderBy.Arrival` or `OrderBy.ReverseArrival`, include
+`MessageSummaryItems.InternalDate` in your fetch request. Arrival now means the server's
+internal date, not the message's position in the folder or its MIME `Date` header.
+If you want mailbox position instead, change the sort key to `OrderBy.Index` or
+`OrderBy.ReverseIndex`; no extra summary fields are needed.
+
 ## Instructions for AI assistants
 
 When asked to port a project to MailKit 5.0:

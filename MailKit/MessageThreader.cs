@@ -70,7 +70,12 @@ namespace MailKit {
 			}
 
 			public MessageSummaryItems Fields {
-				get { return MessageSummaryItems.UniqueId | MessageSummaryItems.Envelope | MessageSummaryItems.ModSeq | MessageSummaryItems.Size; }
+				get {
+					const MessageSummaryItems fields = MessageSummaryItems.UniqueId | MessageSummaryItems.Envelope |
+						MessageSummaryItems.ModSeq | MessageSummaryItems.Size;
+
+					return fields | ((RepresentativeMessage?.Fields ?? MessageSummaryItems.None) & MessageSummaryItems.InternalDate);
+				}
 			}
 
 			public BodyPart? Body => null;
@@ -113,7 +118,20 @@ namespace MailKit {
 
 			public HeaderList? Headers => null;
 
-			public DateTimeOffset? InternalDate => null;
+			IMessageSummary? RepresentativeMessage {
+				get {
+					var node = this;
+
+					while (node.Message == null && node.HasChildren)
+						node = node.Children[0];
+
+					return node.Message;
+				}
+			}
+
+			public DateTimeOffset? InternalDate {
+				get { return RepresentativeMessage?.InternalDate; }
+			}
 
 			public DateTimeOffset? SaveDate => null;
 
@@ -441,7 +459,7 @@ namespace MailKit {
 		/// </exception>
 		public static IList<MessageThread> Thread (this IEnumerable<IMessageSummary> messages, ThreadingAlgorithm algorithm)
 		{
-			return Thread (messages, algorithm, new [] { OrderBy.Arrival });
+			return Thread (messages, algorithm, new [] { OrderBy.Index });
 		}
 
 		/// <summary>

@@ -683,6 +683,90 @@ namespace UnitTests.Net.Imap {
 			};
 		}
 
+		static async Task OpenIndexOrderInbox (ImapClient client, IList<ImapReplayCommand> commands, bool doAsync)
+		{
+			var stream = new ImapReplayStream (commands, doAsync);
+
+			if (doAsync)
+				await client.ConnectAsync (stream, "localhost", 143, SecureSocketOptions.None);
+			else
+				client.Connect (stream, "localhost", 143, SecureSocketOptions.None);
+
+			client.AuthenticationMechanisms.Clear ();
+
+			if (doAsync) {
+				await client.AuthenticateAsync ("username", "password");
+				await client.Inbox.OpenAsync (FolderAccess.ReadWrite);
+			} else {
+				client.Authenticate ("username", "password");
+				client.Inbox.Open (FolderAccess.ReadWrite);
+			}
+
+			client.Capabilities.Disable (ImapCapability.Sort);
+		}
+
+		[TestCase (false)]
+		[TestCase (true)]
+		public async Task TestIndexOrderSearch (bool doAsync)
+		{
+			var commands = CreateSearchPartialCommands ().Take (6).ToList ();
+			commands.Add (new ImapReplayCommand ("A00000005 UID SEARCH RETURN (ALL) UNDELETED\r\n",
+				Encoding.ASCII.GetBytes ("* ESEARCH UID ALL 8,2:4\r\nA00000005 OK done\r\n")));
+			commands.Add (new ImapReplayCommand ("A00000006 UID SEARCH RETURN (PARTIAL -1:-10) UNDELETED\r\n", "dovecot.search-partial-negative.txt"));
+
+			using var client = new ImapClient { TagPrefix = 'A' };
+			await OpenIndexOrderInbox (client, commands, doAsync);
+
+			var order = new[] { OrderBy.ReverseIndex };
+			var uids = doAsync ? await client.Inbox.SortAsync (SearchQuery.NotDeleted, order) : client.Inbox.Sort (SearchQuery.NotDeleted, order);
+			Assert.That (uids.Select (uid => uid.Id), Is.EqualTo (new uint[] { 8, 4, 3, 2 }));
+
+			var range = new PartialRange (1, 10);
+			var page = doAsync ? await client.Inbox.SortAsync (SearchOptions.None, SearchQuery.NotDeleted, order, range) :
+				client.Inbox.Sort (SearchOptions.None, SearchQuery.NotDeleted, order, range);
+			Assert.That (page.Partial, Is.EqualTo (range));
+			Assert.That (page.UniqueIds[0].Id, Is.EqualTo (14));
+			Assert.That (page.UniqueIds[9].Id, Is.EqualTo (5));
+		}
+
+		[TestCase (false, false)]
+		[TestCase (true, false)]
+		[TestCase (false, true)]
+		[TestCase (true, true)]
+		public async Task TestIndexOrderSearchRelevancy (bool doAsync, bool descending)
+		{
+			var commands = CreateSearchPartialCommands ().Take (6).ToList ();
+			commands.Add (new ImapReplayCommand ("A00000005 UID SEARCH RETURN (ALL RELEVANCY) UNDELETED\r\n",
+				Encoding.ASCII.GetBytes ("* ESEARCH UID ALL 8,2:4 RELEVANCY (17 91 45 63)\r\nA00000005 OK done\r\n")));
+			commands.Add (new ImapReplayCommand ("A00000006 UID SEARCH RETURN (RELEVANCY COUNT) UNDELETED\r\n",
+				Encoding.ASCII.GetBytes ("* ESEARCH UID COUNT 3 RELEVANCY (34 89 12)\r\nA00000006 OK done\r\n")));
+			commands.Add (new ImapReplayCommand ("A00000007 UID SEARCH RETURN (ALL RELEVANCY) UNDELETED\r\n",
+				Encoding.ASCII.GetBytes ("* ESEARCH UID ALL 8,2:4 RELEVANCY (17 91 45)\r\nA00000007 OK done\r\n")));
+
+			using var client = new ImapClient { TagPrefix = 'A' };
+			await OpenIndexOrderInbox (client, commands, doAsync);
+
+			var order = new[] { descending ? OrderBy.ReverseIndex : OrderBy.Index };
+			var query = SearchQuery.NotDeleted;
+			const SearchOptions allScores = SearchOptions.All | SearchOptions.Relevancy;
+			var results = doAsync ? await client.Inbox.SortAsync (allScores, query, order) : client.Inbox.Sort (allScores, query, order);
+
+			Assert.That (results.UniqueIds.Select (uid => uid.Id), Is.EqualTo (descending ? new uint[] { 8, 4, 3, 2 } : new uint[] { 2, 3, 4, 8 }));
+			Assert.That (results.Relevancy, Is.EqualTo (descending ? new byte[] { 17, 63, 45, 91 } : new byte[] { 91, 45, 63, 17 }));
+
+			const SearchOptions scoresOnly = SearchOptions.Count | SearchOptions.Relevancy;
+			results = doAsync ? await client.Inbox.SortAsync (scoresOnly, query, order) : client.Inbox.Sort (scoresOnly, query, order);
+
+			Assert.That (results.UniqueIds, Is.Empty);
+			Assert.That (results.Count, Is.EqualTo (3));
+			Assert.That (results.Relevancy, Is.EqualTo (descending ? new byte[] { 12, 89, 34 } : new byte[] { 34, 89, 12 }));
+
+			if (doAsync)
+				Assert.ThrowsAsync<ImapProtocolException> (() => client.Inbox.SortAsync (allScores, query, order));
+			else
+				Assert.Throws<ImapProtocolException> (() => client.Inbox.Sort (allScores, query, order));
+		}
+
 		[Test]
 		public void TestSearchPartial ()
 		{

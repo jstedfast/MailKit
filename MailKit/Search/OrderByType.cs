@@ -85,6 +85,11 @@ namespace MailKit.Search {
 		/// <summary>
 		/// Sort by the To header.
 		/// </summary>
-		To
+		To,
+
+		/// <summary>
+		/// Sort by message index within the folder.
+		/// </summary>
+		Index
 	}
 }

@@ -104,7 +104,28 @@ namespace UnitTests {
 			summary.Size = 520;
 			messages.Add (summary);
 
+			foreach (var message in messages) {
+				message.Fields |= MessageSummaryItems.InternalDate;
+				message.InternalDate = message.Envelope.Date;
+			}
+
 			return messages;
+		}
+
+		[Test]
+		public void TestIndexAndArrivalDiffer ()
+		{
+			var messages = Create ();
+			messages[0].InternalDate = messages[2].InternalDate.Value.AddDays (1);
+
+			messages.Sort (new[] { OrderBy.ReverseArrival });
+			Assert.That (messages[0].Index, Is.Zero);
+
+			messages[0].Fields &= ~MessageSummaryItems.InternalDate;
+			Assert.Throws<ArgumentException> (() => messages.Sort (new[] { OrderBy.Arrival }));
+
+			messages.Sort (new[] { OrderBy.ReverseIndex });
+			Assert.That (messages[0].Index, Is.EqualTo (2));
 		}
 
 		[Test]

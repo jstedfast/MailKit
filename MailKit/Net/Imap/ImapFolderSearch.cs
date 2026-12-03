@@ -428,6 +428,7 @@ namespace MailKit.Net.Imap
 					args.Add (annotation.Attribute.Specifier);
 					break;
 				case OrderByType.Arrival:     builder.Append ("ARRIVAL"); break;
+				case OrderByType.Index:       throw new NotSupportedException ("IMAP does not support INDEX as a secondary sort key.");
 				case OrderByType.Cc:          builder.Append ("CC"); break;
 				case OrderByType.Date:        builder.Append ("DATE"); break;
 				case OrderByType.DisplayFrom:
@@ -1594,6 +1595,9 @@ namespace MailKit.Net.Imap
 
 		IList<UniqueId> Sort (SearchQuery query, IList<OrderBy> orderBy, bool retry, CancellationToken cancellationToken)
 		{
+			if (IsIndexOrder (orderBy))
+				return Sort (SearchOptions.None, query, orderBy, null, retry, cancellationToken).UniqueIds;
+
 			var ic = QueueSortCommand (query, orderBy, cancellationToken, out string? charset);
 
 			Engine.Run (ic);
@@ -1659,6 +1663,12 @@ namespace MailKit.Net.Imap
 
 		async Task<IList<UniqueId>> SortAsync (SearchQuery query, IList<OrderBy> orderBy, bool retry, CancellationToken cancellationToken)
 		{
+			if (IsIndexOrder (orderBy)) {
+				var matches = await SortAsync (SearchOptions.None, query, orderBy, null, retry, cancellationToken).ConfigureAwait (false);
+
+				return matches.UniqueIds;
+			}
+
 			var ic = QueueSortCommand (query, orderBy, cancellationToken, out string? charset);
 
 			await Engine.RunAsync (ic).ConfigureAwait (false);
@@ -1829,8 +1839,52 @@ namespace MailKit.Net.Imap
 			return true;
 		}
 
+		static bool IsIndexOrder (IList<OrderBy> orderBy)
+		{
+			return orderBy != null && orderBy.Count > 0 && orderBy[0]?.Type == OrderByType.Index;
+		}
+
+		static PartialRange? GetIndexSearchRange (PartialRange? range, SortOrder order)
+		{
+			if (order == SortOrder.Descending && range.HasValue)
+				return new PartialRange (-range.Value.First, -range.Value.Last);
+
+			return range;
+		}
+
+		static SearchResults OrderSearchResults (SearchResults results, SortOrder order, PartialRange? range)
+		{
+			var uids = (UniqueIdSet) results.UniqueIds;
+
+			if (results.Relevancy != null && uids.Count > 0) {
+				if (results.Relevancy.Count != uids.Count)
+					throw new ImapProtocolException ("The relevancy scores do not match the number of search results.");
+
+				var scores = uids.Zip (results.Relevancy, (uid, score) => new { uid, score });
+
+				results.Relevancy = (order == SortOrder.Ascending ? scores.OrderBy (x => x.uid.Id) :
+					scores.OrderByDescending (x => x.uid.Id)).Select (x => x.score).ToArray ();
+			} else if (results.Relevancy != null && order == SortOrder.Descending) {
+				results.Relevancy = results.Relevancy.Reverse ().ToArray ();
+			}
+
+			uids.Sort (order);
+
+			if (results.Partial.HasValue)
+				results.Partial = range;
+
+			return results;
+		}
+
 		SearchResults Sort (SearchOptions options, SearchQuery query, IList<OrderBy> orderBy, PartialRange? partialRange, bool retry, CancellationToken cancellationToken)
 		{
+			if (IsIndexOrder (orderBy)) {
+				var order = orderBy[0].Order;
+				var matches = Search (options, query, GetIndexSearchRange (partialRange, order), retry, cancellationToken);
+
+				return OrderSearchResults (matches, order, partialRange);
+			}
+
 			var ic = QueueSortCommand (options, query, orderBy, partialRange, cancellationToken, out string? charset);
 
 			Engine.Run (ic);
@@ -1896,6 +1950,12 @@ namespace MailKit.Net.Imap
 
 		async Task<SearchResults> SortAsync (SearchOptions options, SearchQuery query, IList<OrderBy> orderBy, PartialRange? partialRange, bool retry, CancellationToken cancellationToken)
 		{
+			if (IsIndexOrder (orderBy)) {
+				var order = orderBy[0].Order;
+				var matches = await SearchAsync (options, query, GetIndexSearchRange (partialRange, order), retry, cancellationToken).ConfigureAwait (false);
+				return OrderSearchResults (matches, order, partialRange);
+			}
+
 			var ic = QueueSortCommand (options, query, orderBy, partialRange, cancellationToken, out string? charset);
 
 			await Engine.RunAsync (ic).ConfigureAwait (false);

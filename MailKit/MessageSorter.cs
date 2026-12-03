@@ -111,6 +111,9 @@ namespace MailKit {
 						cmp = string.Compare (xvalue, yvalue, StringComparison.OrdinalIgnoreCase);
 						break;
 					case OrderByType.Arrival:
+						cmp = Nullable.Compare (x!.InternalDate, y!.InternalDate);
+						break;
+					case OrderByType.Index:
 						cmp = x!.Index.CompareTo (y!.Index);
 						break;
 					case OrderByType.Cc:
@@ -173,6 +176,7 @@ namespace MailKit {
 					items |= MessageSummaryItems.Annotations;
 					break;
 				case OrderByType.Arrival:
+					items |= MessageSummaryItems.InternalDate;
 					break;
 				case OrderByType.Cc:
 				case OrderByType.Date:

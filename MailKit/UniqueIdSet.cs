@@ -182,6 +182,29 @@ namespace MailKit {
 			get; private set;
 		}
 
+		// Reorder a SEARCH response without expanding its UID ranges.
+		internal void Sort (SortOrder order)
+		{
+			if (SortOrder == order)
+				return;
+
+			for (int i = 0; i < ranges.Count; i++) {
+				var range = ranges[i];
+
+				if ((range.Start > range.End) == (order == SortOrder.Ascending))
+					ranges[i] = new Range (range.End, range.Start);
+			}
+
+			if (SortOrder != SortOrder.None)
+				ranges.Reverse ();
+			else if (order == SortOrder.Ascending)
+				ranges.Sort ((x, y) => x.Start.CompareTo (y.Start));
+			else
+				ranges.Sort ((x, y) => y.Start.CompareTo (x.Start));
+
+			SortOrder = order;
+		}
+
 		/// <summary>
 		/// Gets the validity, if non-zero.
 		/// </summary>
@@ -948,7 +971,10 @@ namespace MailKit {
 
 					if (sorted) {
 						switch (order) {
-						default: order = start <= end ? SortOrder.Ascending : SortOrder.Descending; break;
+						default:
+							order = start <= end ? SortOrder.Ascending : SortOrder.Descending;
+							sorted = prev == 0 || (order == SortOrder.Ascending ? prev <= start : prev >= start);
+							break;
 						case SortOrder.Descending: sorted = start >= end && start <= prev; break;
 						case SortOrder.Ascending: sorted = start <= end && start >= prev; break;
 						}

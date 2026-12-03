@@ -2,6 +2,18 @@
 
 ## MailKit 5.1.0 (unreleased)
 
+* **Behavior change:** Client-side `OrderBy.Arrival` and `OrderBy.ReverseArrival` now sort by
+  `IMessageSummary.InternalDate`, matching IMAP `SORT ARRIVAL`, rather than by message index.
+  When fetching summaries for a local arrival sort, include `MessageSummaryItems.InternalDate`;
+  sorting summaries without that field throws `ArgumentException`. To keep the 5.0 mailbox
+  order without fetching dates, use the new `OrderBy.Index` or `OrderBy.ReverseIndex`.
+  The default client-side threading order remains mailbox index order.
+
+* IMAP folders support `OrderBy.Index` and `OrderBy.ReverseIndex` as the primary sort key
+  even when the server does not advertise `SORT`.
+
+* Subclasses of `MessageSummary` can now set `Fields` to report which summary items they populated.
+
 * Added `BodyPartIterator` to walk an IMAP body structure without recursion, inspect
   enclosing parts, and skip subtrees such as attached messages
   ([#2040](https://github.com/jstedfast/MailKit/issues/2040)).

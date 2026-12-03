@@ -95,7 +95,7 @@ namespace MailKit {
 		/// </remarks>
 		/// <value>The fields that have been populated.</value>
 		public MessageSummaryItems Fields {
-			get; internal set;
+			get; protected internal set;
 		}
 
 		/// <summary>

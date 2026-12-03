@@ -150,7 +150,7 @@ namespace UnitTests {
 			var unrelated = MakeThreadable (ref index, "Unrelated", "<unrelated>", date, null);
 			messages.Add (unrelated);
 
-			var threads = messages.Thread (ThreadingAlgorithm.References, new[] { OrderBy.ReverseArrival });
+			var threads = messages.Thread (ThreadingAlgorithm.References, new[] { OrderBy.ReverseIndex });
 
 			Assert.That (threads, Has.Count.EqualTo (2));
 			Assert.That (threads[0].Message, Is.SameAs (unrelated));

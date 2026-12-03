@@ -83,7 +83,9 @@ namespace MailKit.Search {
 		/// Sort results by arrival date in ascending order.
 		/// </summary>
 		/// <remarks>
-		/// Sort results by arrival date in ascending order.
+		/// Uses the message's internal date, as in IMAP SORT ARRIVAL. For client-side
+		/// sorting, fetch <see cref="MessageSummaryItems.InternalDate"/>. To sort by
+		/// position in the folder instead, use <see cref="Index"/>.
 		/// </remarks>
 		public static readonly OrderBy Arrival = new OrderBy (OrderByType.Arrival, SortOrder.Ascending);
 
@@ -91,9 +93,29 @@ namespace MailKit.Search {
 		/// Sort results by arrival date in descending order.
 		/// </summary>
 		/// <remarks>
-		/// Sort results by arrival date in descending order.
+		/// Uses the message's internal date, as in IMAP SORT REVERSE ARRIVAL. For client-side
+		/// sorting, fetch <see cref="MessageSummaryItems.InternalDate"/>. To sort by
+		/// position in the folder instead, use <see cref="ReverseIndex"/>.
 		/// </remarks>
 		public static readonly OrderBy ReverseArrival = new OrderBy (OrderByType.Arrival, SortOrder.Descending);
+
+		/// <summary>
+		/// Sort by ascending message index within the folder.
+		/// </summary>
+		/// <remarks>
+		/// Within an IMAP mailbox generation this is also ascending UID order.
+		/// Use this as the primary key when sorting on an IMAP folder.
+		/// </remarks>
+		public static readonly OrderBy Index = new OrderBy (OrderByType.Index, SortOrder.Ascending);
+
+		/// <summary>
+		/// Sort by descending message index within the folder.
+		/// </summary>
+		/// <remarks>
+		/// Messages added to an IMAP folder most recently appear first, regardless of date.
+		/// Use this as the primary key when sorting on an IMAP folder.
+		/// </remarks>
+		public static readonly OrderBy ReverseIndex = new OrderBy (OrderByType.Index, SortOrder.Descending);
 
 		/// <summary>
 		/// Sort results by the first email address in the Cc header in ascending order.
