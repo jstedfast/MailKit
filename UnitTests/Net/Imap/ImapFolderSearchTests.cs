@@ -767,6 +767,32 @@ namespace UnitTests.Net.Imap {
 				Assert.Throws<ImapProtocolException> (() => client.Inbox.Sort (allScores, query, order));
 		}
 
+		[TestCase (false, "2:4,8", false)]
+		[TestCase (true, "2:4,8", false)]
+		[TestCase (false, "8,4:2", true)]
+		[TestCase (true, "8,4:2", true)]
+		public async Task TestAlreadyOrderedSearchRelevancy (bool doAsync, string uids, bool descending)
+		{
+			var commands = CreateSearchPartialCommands ().Take (6).ToList ();
+			for (int i = 5; i <= 6; i++) {
+				commands.Add (new ImapReplayCommand ($"A0000000{i} UID SEARCH RETURN (ALL RELEVANCY) UNDELETED\r\n",
+					Encoding.ASCII.GetBytes ($"* ESEARCH UID ALL {uids} RELEVANCY (17 91 45 63)\r\nA0000000{i} OK done\r\n")));
+			}
+
+			using var client = new ImapClient { TagPrefix = 'A' };
+			await OpenIndexOrderInbox (client, commands, doAsync);
+
+			foreach (var reverse in new[] { false, true }) {
+				var order = new[] { descending != reverse ? OrderBy.ReverseIndex : OrderBy.Index };
+				const SearchOptions options = SearchOptions.All | SearchOptions.Relevancy;
+				var results = doAsync ? await client.Inbox.SortAsync (options, SearchQuery.NotDeleted, order) :
+					client.Inbox.Sort (options, SearchQuery.NotDeleted, order);
+
+				Assert.That (results.UniqueIds.Select (uid => uid.Id), Is.EqualTo (descending != reverse ? new uint[] { 8, 4, 3, 2 } : new uint[] { 2, 3, 4, 8 }));
+				Assert.That (results.Relevancy, Is.EqualTo (reverse ? new byte[] { 63, 45, 91, 17 } : new byte[] { 17, 91, 45, 63 }));
+			}
+		}
+
 		[Test]
 		public void TestSearchPartial ()
 		{

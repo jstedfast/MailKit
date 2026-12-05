@@ -1855,17 +1855,26 @@ namespace MailKit.Net.Imap
 		static SearchResults OrderSearchResults (SearchResults results, SortOrder order, PartialRange? range)
 		{
 			var uids = (UniqueIdSet) results.UniqueIds;
+			var scores = results.Relevancy;
 
-			if (results.Relevancy != null && uids.Count > 0) {
-				if (results.Relevancy.Count != uids.Count)
+			if (scores != null) {
+				if (uids.Count > 0 && scores.Count != uids.Count)
 					throw new ImapProtocolException ("The relevancy scores do not match the number of search results.");
 
-				var scores = uids.Zip (results.Relevancy, (uid, score) => new { uid, score });
+				// Without returned UIDs, SEARCH scores are in mailbox order.
+				var currentOrder = uids.Count == 0 ? SortOrder.Ascending : uids.SortOrder;
 
-				results.Relevancy = (order == SortOrder.Ascending ? scores.OrderBy (x => x.uid.Id) :
-					scores.OrderByDescending (x => x.uid.Id)).Select (x => x.score).ToArray ();
-			} else if (results.Relevancy != null && order == SortOrder.Descending) {
-				results.Relevancy = results.Relevancy.Reverse ().ToArray ();
+				if (scores.Count > 1 && currentOrder != order) {
+					if (currentOrder == SortOrder.None) {
+						var pairs = uids.Zip (scores, (uid, score) => (uid, score));
+
+						results.Relevancy = (order == SortOrder.Ascending ? pairs.OrderBy (x => x.uid.Id) :
+							pairs.OrderByDescending (x => x.uid.Id)).Select (x => x.score).ToArray ();
+					} else {
+						for (int i = 0, j = scores.Count - 1; i < j; i++, j--)
+							(scores[i], scores[j]) = (scores[j], scores[i]);
+					}
+				}
 			}
 
 			uids.Sort (order);
