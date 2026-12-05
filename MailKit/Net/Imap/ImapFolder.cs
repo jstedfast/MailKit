@@ -5559,8 +5559,10 @@ namespace MailKit.Net.Imap {
 		{
 			var results = ProcessSearchResponse (ic);
 			var indexes = new int[results.UniqueIds.Count];
-			for (int i = 0; i < indexes.Length; i++)
-				indexes[i] = (int) results.UniqueIds[i].Id - 1;
+			int i = 0;
+
+			foreach (var uid in results.UniqueIds)
+				indexes[i++] = (int) uid.Id - 1;
 
 			return indexes;
 		}

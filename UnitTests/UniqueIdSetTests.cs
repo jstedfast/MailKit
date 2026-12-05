@@ -59,6 +59,19 @@ namespace UnitTests {
 		}
 
 		[Test]
+		public void TestEnumerateRangeEndingAtMaxValue ()
+		{
+			Assert.That (UniqueIdSet.TryParse ("4294967294:4294967295,1", out var uids), Is.True);
+
+			using var enumerator = uids.GetEnumerator ();
+			foreach (var expected in new uint[] { uint.MaxValue - 1, uint.MaxValue, 1 }) {
+				Assert.That (enumerator.MoveNext (), Is.True);
+				Assert.That (enumerator.Current.Id, Is.EqualTo (expected));
+			}
+			Assert.That (enumerator.MoveNext (), Is.False);
+		}
+
+		[Test]
 		public void TestAscendingUniqueIdSet ()
 		{
 			UniqueId[] uids = {

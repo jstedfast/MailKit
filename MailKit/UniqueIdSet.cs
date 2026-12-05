@@ -89,14 +89,14 @@ namespace MailKit {
 			public IEnumerator<uint> GetEnumerator ()
 			{
 				if (Start <= End) {
-					for (uint uid = Start; uid <= End; uid++)
+					for (uint uid = Start; uid < End; uid++)
 						yield return uid;
 				} else {
-					for (uint uid = Start; uid >= End; uid--)
+					for (uint uid = Start; uid > End; uid--)
 						yield return uid;
 				}
 
-				yield break;
+				yield return End;
 			}
 
 			public override string ToString ()
