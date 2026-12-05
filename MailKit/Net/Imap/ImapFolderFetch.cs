@@ -122,17 +122,15 @@ namespace MailKit.Net.Imap
 				Messages = new List<IMessageSummary> (capacity);
 			}
 
-			int BinarySearch (int index, bool insert)
+			// Returns the matching list position, or the bitwise complement of the insertion position.
+			int BinarySearch (int index)
 			{
 				int min = 0, max = Messages.Count;
 
-				if (max == 0)
-					return insert ? 0 : -1;
+				if (max == 0 || index > Messages[max - 1].Index)
+					return ~max;
 
-				if (insert && index > Messages[max - 1].Index)
-					return max;
-
-				do {
+				while (min < max) {
 					int i = min + ((max - min) / 2);
 
 					if (index == Messages[i].Index)
@@ -143,26 +141,29 @@ namespace MailKit.Net.Imap
 					} else {
 						max = i;
 					}
-				} while (min < max);
+				}
 
-				return insert ? min : -1;
+				return ~min;
 			}
 
-			public void Add (int index, MessageSummary message)
+			public MessageSummary GetOrAdd (int index)
 			{
-				int i = BinarySearch (index, true);
+				int i = BinarySearch (index);
 
-				if (i < Messages.Count)
-					Messages.Insert (i, message);
-				else
-					Messages.Add (message);
+				if (i >= 0)
+					return (MessageSummary) Messages[i];
+
+				var message = new MessageSummary (index);
+				Messages.Insert (~i, message);
+
+				return message;
 			}
 
 			public bool TryGetValue (int index, [NotNullWhen (true)] out MessageSummary? message)
 			{
 				int i;
 
-				if ((i = BinarySearch (index, false)) == -1) {
+				if ((i = BinarySearch (index)) < 0) {
 					message = null;
 					return false;
 				}
@@ -174,9 +175,9 @@ namespace MailKit.Net.Imap
 
 			public void OnMessageExpunged (object? sender, MessageEventArgs args)
 			{
-				int index = BinarySearch (args.Index, false);
+				int index = BinarySearch (args.Index);
 
-				if (index == -1)
+				if (index < 0)
 					return;
 
 				Messages.RemoveAt (index);
@@ -787,11 +788,7 @@ namespace MailKit.Net.Imap
 		Task UntaggedFetchSummaryItemsHandler (ImapEngine engine, ImapCommand ic, int index, bool doAsync)
 		{
 			var ctx = (FetchSummaryContext) ic.UserData!;
-
-			if (!ctx.TryGetValue (index, out var message)) {
-				message = new MessageSummary (index);
-				ctx.Add (index, message);
-			}
+			var message = ctx.GetOrAdd (index);
 
 			if (doAsync)
 				return ParseSummaryItemsAsync (engine, message, OnMessageSummaryFetched, ic.CancellationToken);
