@@ -859,15 +859,15 @@ namespace MailKit.Net.Smtp {
 						outputIndex = 0;
 					}
 
-					if (outputIndex == 0) {
-						// write blocks of data to the stream without buffering
-						while (left >= BlockSize) {
-							network?.Poll (SelectMode.SelectWrite, cancellationToken);
-							Stream.Write (buffer, index, BlockSize);
-							logger.LogClient (buffer, index, BlockSize);
-							index += BlockSize;
-							left -= BlockSize;
-						}
+					if (left >= BlockSize) {
+						// send all remaining full blocks in one write, leaving only the trailing bytes to buffer
+						int length = left - left % BlockSize;
+
+						network?.Poll (SelectMode.SelectWrite, cancellationToken);
+						Stream.Write (buffer, index, length);
+						logger.LogClient (buffer, index, length);
+						index += length;
+						left -= length;
 					}
 				}
 			} catch (Exception ex) {
@@ -974,14 +974,14 @@ namespace MailKit.Net.Smtp {
 						outputIndex = 0;
 					}
 
-					if (outputIndex == 0) {
-						// write blocks of data to the stream without buffering
-						while (left >= BlockSize) {
-							await Stream.WriteAsync (buffer, index, BlockSize, cancellationToken).ConfigureAwait (false);
-							logger.LogClient (buffer, index, BlockSize);
-							index += BlockSize;
-							left -= BlockSize;
-						}
+					if (left >= BlockSize) {
+						// send all remaining full blocks in one write, leaving only the trailing bytes to buffer
+						int length = left - left % BlockSize;
+
+						await Stream.WriteAsync (buffer, index, length, cancellationToken).ConfigureAwait (false);
+						logger.LogClient (buffer, index, length);
+						index += length;
+						left -= length;
 					}
 				}
 			} catch (Exception ex) {

@@ -1133,17 +1133,16 @@ namespace MailKit.Net.Imap {
 						dirty = true;
 					}
 
-					if (outputIndex == 0) {
-						// write blocks of data to the stream without buffering
-						while (left >= BlockSize) {
-							network?.Poll (SelectMode.SelectWrite, cancellationToken);
-							Stream.Write (buffer, index, BlockSize);
+					if (left >= BlockSize) {
+						// send all remaining full blocks in one write, leaving only the trailing bytes to buffer
+						int length = left - left % BlockSize;
 
-							logger.LogClient (buffer, index, BlockSize);
-							index += BlockSize;
-							left -= BlockSize;
-							dirty = true;
-						}
+						network?.Poll (SelectMode.SelectWrite, cancellationToken);
+						Stream.Write (buffer, index, length);
+						logger.LogClient (buffer, index, length);
+						index += length;
+						left -= length;
+						dirty = true;
 					}
 				}
 			} catch (Exception ex) {
@@ -1243,15 +1242,15 @@ namespace MailKit.Net.Imap {
 						dirty = true;
 					}
 
-					if (outputIndex == 0) {
-						// write blocks of data to the stream without buffering
-						while (left >= BlockSize) {
-							await Stream.WriteAsync (buffer, index, BlockSize, cancellationToken).ConfigureAwait (false);
-							logger.LogClient (buffer, index, BlockSize);
-							index += BlockSize;
-							left -= BlockSize;
-							dirty = true;
-						}
+					if (left >= BlockSize) {
+						// send all remaining full blocks in one write, leaving only the trailing bytes to buffer
+						int length = left - left % BlockSize;
+
+						await Stream.WriteAsync (buffer, index, length, cancellationToken).ConfigureAwait (false);
+						logger.LogClient (buffer, index, length);
+						index += length;
+						left -= length;
+						dirty = true;
 					}
 				}
 			} catch (Exception ex) {

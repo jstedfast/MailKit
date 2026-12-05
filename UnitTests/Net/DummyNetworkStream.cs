@@ -40,12 +40,14 @@ namespace UnitTests.Net {
 
 		public override int ReadTimeout { get; set; }
 		public override int WriteTimeout { get; set; }
+		public int LargestWrite { get; private set; }
 
 		public override void Write (byte[] buffer, int offset, int count)
 		{
 			if (throwOnWrite)
 				throw new IOException ();
 
+			LargestWrite = Math.Max (LargestWrite, count);
 			base.Write (buffer, offset, count);
 		}
 
@@ -54,6 +56,7 @@ namespace UnitTests.Net {
 			if (throwOnWrite)
 				throw new IOException ();
 
+			LargestWrite = Math.Max (LargestWrite, count);
 			return base.WriteAsync (buffer, offset, count, cancellationToken);
 		}
 	}

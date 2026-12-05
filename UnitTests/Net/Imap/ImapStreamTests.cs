@@ -500,6 +500,7 @@ namespace UnitTests.Net.Imap {
 
 				// Test #5: write 9k and make sure only the first 8k goes thru (last 1k gets buffered)
 				stream.Write (buf9k, 0, buf9k.Length);
+				Assert.That (((DummyNetworkStream) memory).LargestWrite, Is.EqualTo (8192));
 				Assert.That (memory.Length, Is.EqualTo (8192), "#5");
 				stream.Flush ();
 				Assert.That (memory.Length, Is.EqualTo (buf9k.Length), "#5");
@@ -556,6 +557,7 @@ namespace UnitTests.Net.Imap {
 
 				// Test #5: write 9k and make sure only the first 8k goes thru (last 1k gets buffered)
 				await stream.WriteAsync (buf9k, 0, buf9k.Length);
+				Assert.That (((DummyNetworkStream) memory).LargestWrite, Is.EqualTo (8192));
 				Assert.That (memory.Length, Is.EqualTo (8192), "#5");
 				await stream.FlushAsync ();
 				Assert.That (memory.Length, Is.EqualTo (buf9k.Length), "#5");
