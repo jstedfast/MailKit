@@ -2,25 +2,31 @@
 
 ## MailKit 5.1.0 (unreleased)
 
+### Sorting and threading
+
 * **Behavior change:** Client-side `OrderBy.Arrival` and `OrderBy.ReverseArrival` now sort by
   `IMessageSummary.InternalDate`, matching IMAP `SORT ARRIVAL`, rather than by message index.
   When fetching summaries for a local arrival sort, include `MessageSummaryItems.InternalDate`;
   sorting summaries without that field throws `ArgumentException`. To keep the 5.0 mailbox
   order without fetching dates, use the new `OrderBy.Index` or `OrderBy.ReverseIndex`.
-  The default client-side threading order remains mailbox index order.
-
+  The default client-side threading order remains mailbox index order. See
+  [Updating from 5.0 to 5.1](PortingGuide.md#updating-from-50-to-51).
 * IMAP folders support `OrderBy.Index` and `OrderBy.ReverseIndex` as the primary sort key
   even when the server does not advertise `SORT`.
+* When IMAP search results are reordered by index, each relevancy score stays paired with
+  its message UID.
 
-* Subclasses of `MessageSummary` can now set `Fields` to report which summary items they populated.
+### New APIs
 
-* Added `BodyPartIterator` to walk an IMAP body structure without recursion, inspect
+* Added `BodyPartIterator` to walk an IMAP body structure depth-first without recursion, inspect
   enclosing parts, and skip subtrees such as attached messages
   ([#2040](https://github.com/jstedfast/MailKit/issues/2040)).
+* Subclasses of `MessageSummary` can now set `Fields` to report which summary items they populated.
 
-* Validate header field names and encode header and annotation names as IMAP
+### IMAP fixes
+
+* MailKit now validates header field names and encodes header and annotation names as IMAP
   arguments so punctuation in a name is not interpreted as command syntax.
-
 * MailKit now uses the low 32 bits of oversized IMAP `UIDVALIDITY` values sent by some servers
   ([#2038](https://github.com/jstedfast/MailKit/issues/2038)). Values that differ only in their
   high bits are indistinguishable to a message cache. When QRESYNC is enabled, MailKit still
