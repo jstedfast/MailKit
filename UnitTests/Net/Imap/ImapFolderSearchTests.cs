@@ -707,6 +707,21 @@ namespace UnitTests.Net.Imap {
 
 		[TestCase (false)]
 		[TestCase (true)]
+		public async Task TestLegacySearchNumbers (bool doAsync)
+		{
+			var commands = CreateSearchPartialCommands ().Take (6).ToList ();
+			commands.Add (new ImapReplayCommand ("A00000005 UID SEARCH UNDELETED\r\n",
+				Encoding.ASCII.GetBytes ("* SEARCH 001 2.0e1 4294967295 (MODSEQ 56)\r\nA00000005 OK done\r\n")));
+			using var client = new ImapClient { TagPrefix = 'A' };
+			await OpenIndexOrderInbox (client, commands, doAsync);
+			client.Capabilities.Disable (ImapCapability.ESearch);
+
+			var ids = doAsync ? await client.Inbox.SearchAsync (SearchQuery.NotDeleted) : client.Inbox.Search (SearchQuery.NotDeleted);
+			Assert.That (ids.Select (uid => uid.Id), Is.EqualTo (new uint[] { 1, 20, uint.MaxValue }));
+		}
+
+		[TestCase (false)]
+		[TestCase (true)]
 		public async Task TestIndexOrderSearch (bool doAsync)
 		{
 			var commands = CreateSearchPartialCommands ().Take (6).ToList ();

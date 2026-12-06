@@ -28,6 +28,7 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Net.Sockets;
+using System.Buffers.Text;
 using System.Globalization;
 using System.Threading.Tasks;
 using System.Collections.Generic;
@@ -829,6 +830,73 @@ namespace MailKit.Net.Imap {
 				inputIndex++;
 
 			return inputIndex < inputEnd;
+		}
+
+		uint? TryReadPushedNumber ()
+		{
+			var token = tokens.Peek ();
+
+			if (token.Type == ImapTokenType.Atom && uint.TryParse ((string) token.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var value) && value != 0) {
+				tokens.Pop ();
+				return value;
+			}
+
+			return null;
+		}
+
+		uint? FinishReadNonZeroNumber ()
+		{
+			var atom = tokenBuilder.AsSpan ();
+
+			if (Utf8Parser.TryParse (atom, out uint value, out int consumed) && consumed == atom.Length && value != 0)
+				return value;
+
+			// Preserve the complete spelling for the ordinary parser (including its server workarounds).
+			UngetToken (ImapToken.Create (ImapTokenType.Atom, tokenBuilder));
+
+			return null;
+		}
+
+		internal uint? TryReadNonZeroNumber (CancellationToken cancellationToken)
+		{
+			CheckDisposed ();
+
+			if (tokens.Count > 0)
+				return TryReadPushedNumber ();
+
+			while (!TrySkipWhiteSpace ())
+				ReadAhead (1, cancellationToken);
+
+			if (input[inputIndex] < '0' || input[inputIndex] > '9')
+				return null;
+
+			tokenBuilder.Clear ();
+
+			while (!TryReadAtomString (ImapTokenType.Atom, tokenBuilder, DefaultSpecials))
+				ReadAhead (1, cancellationToken);
+
+			return FinishReadNonZeroNumber ();
+		}
+
+		internal async ValueTask<uint?> TryReadNonZeroNumberAsync (CancellationToken cancellationToken)
+		{
+			CheckDisposed ();
+
+			if (tokens.Count > 0)
+				return TryReadPushedNumber ();
+
+			while (!TrySkipWhiteSpace ())
+				await ReadAheadAsync (1, cancellationToken).ConfigureAwait (false);
+
+			if (input[inputIndex] < '0' || input[inputIndex] > '9')
+				return null;
+
+			tokenBuilder.Clear ();
+
+			while (!TryReadAtomString (ImapTokenType.Atom, tokenBuilder, DefaultSpecials))
+				await ReadAheadAsync (1, cancellationToken).ConfigureAwait (false);
+
+			return FinishReadNonZeroNumber ();
 		}
 
 		/// <summary>

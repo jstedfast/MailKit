@@ -781,15 +781,21 @@ namespace MailKit.Net.Imap
 			ImapToken token;
 
 			do {
-				token = engine.PeekToken (ic.CancellationToken);
-
 				// keep reading UIDs until we get to the end of the line or until we get a "(MODSEQ ####)"
-				if (token.Type == ImapTokenType.Eoln || token.Type == ImapTokenType.OpenParen)
-					break;
+				var number = engine.Stream!.TryReadNonZeroNumber (ic.CancellationToken);
 
-				token = engine.ReadToken (ic.CancellationToken);
+				if (number.HasValue) {
+					uid = number.Value;
+				} else {
+					token = engine.PeekToken (ic.CancellationToken);
 
-				uid = ImapEngine.ParseNumber (token, true, ImapEngine.GenericUntaggedResponseSyntaxErrorFormat, "SEARCH", token);
+					if (token.Type == ImapTokenType.Eoln || token.Type == ImapTokenType.OpenParen)
+						break;
+
+					token = engine.ReadToken (ic.CancellationToken);
+					uid = ImapEngine.ParseNumber (token, true, ImapEngine.GenericUntaggedResponseSyntaxErrorFormat, "SEARCH", token);
+				}
+
 				uids.Add (new UniqueId (folder.UidValidity, uid));
 				min = Math.Min (min, uid);
 				max = Math.Max (max, uid);
@@ -835,15 +841,21 @@ namespace MailKit.Net.Imap
 			ImapToken token;
 
 			do {
-				token = await engine.PeekTokenAsync (ic.CancellationToken).ConfigureAwait (false);
-
 				// keep reading UIDs until we get to the end of the line or until we get a "(MODSEQ ####)"
-				if (token.Type == ImapTokenType.Eoln || token.Type == ImapTokenType.OpenParen)
-					break;
+				var number = await engine.Stream!.TryReadNonZeroNumberAsync (ic.CancellationToken).ConfigureAwait (false);
 
-				token = await engine.ReadTokenAsync (ic.CancellationToken).ConfigureAwait (false);
+				if (number.HasValue) {
+					uid = number.Value;
+				} else {
+					token = await engine.PeekTokenAsync (ic.CancellationToken).ConfigureAwait (false);
 
-				uid = ImapEngine.ParseNumber (token, true, ImapEngine.GenericUntaggedResponseSyntaxErrorFormat, "SEARCH", token);
+					if (token.Type == ImapTokenType.Eoln || token.Type == ImapTokenType.OpenParen)
+						break;
+
+					token = await engine.ReadTokenAsync (ic.CancellationToken).ConfigureAwait (false);
+					uid = ImapEngine.ParseNumber (token, true, ImapEngine.GenericUntaggedResponseSyntaxErrorFormat, "SEARCH", token);
+				}
+
 				uids.Add (new UniqueId (folder.UidValidity, uid));
 				min = Math.Min (min, uid);
 				max = Math.Max (max, uid);

@@ -35,6 +35,31 @@ namespace UnitTests.Net.Imap {
 	public class ImapStreamTests
 	{
 		[Test]
+		public async Task TestTryReadNonZeroNumber ([Values] bool doAsync)
+		{
+			var data = Encoding.ASCII.GetBytes (new string (' ', 4094) + "123abc 4294967296 0 42(\r\n");
+			using var stream = new ImapStream (new MemoryStream (data), new NullProtocolLogger ());
+			ValueTask<uint?> ReadNumber () => doAsync ? stream.TryReadNonZeroNumberAsync (default) :
+				new ValueTask<uint?> (stream.TryReadNonZeroNumber (default));
+			ValueTask<ImapToken> ReadToken () => doAsync ? stream.ReadTokenAsync (default) :
+				new ValueTask<ImapToken> (stream.ReadToken (default));
+
+			stream.UngetToken (ImapToken.OpenBracket);
+			stream.UngetToken (ImapToken.Create (ImapTokenType.Atom, "007"));
+			Assert.That (await ReadNumber (), Is.EqualTo (7));
+			Assert.That (await ReadNumber (), Is.Null);
+			Assert.That (await ReadToken (), Is.SameAs (ImapToken.OpenBracket));
+
+			foreach (var text in new[] { "123abc", "4294967296", "0" }) {
+				Assert.That (await ReadNumber (), Is.Null);
+				Assert.That ((await ReadToken ()).Value, Is.EqualTo (text));
+			}
+			Assert.That (await ReadNumber (), Is.EqualTo (42));
+			Assert.That (await ReadNumber (), Is.Null);
+			Assert.That (await ReadToken (), Is.SameAs (ImapToken.OpenParen));
+		}
+
+		[Test]
 		public void TestCanReadWriteSeek ()
 		{
 			using (var stream = new ImapStream (new DummyNetworkStream (), new NullProtocolLogger ())) {
