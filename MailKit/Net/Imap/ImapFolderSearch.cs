@@ -528,6 +528,12 @@ namespace MailKit.Net.Imap
 					results.Relevancy = new List<byte> ();
 
 					do {
+						var number = engine.Stream!.TryReadNumber (true, ic.CancellationToken, 100);
+						if (number.HasValue) {
+							results.Relevancy.Add ((byte) number.Value);
+							continue;
+						}
+
 						token = engine.ReadToken (ic.CancellationToken);
 
 						if (token.Type == ImapTokenType.CloseParen)
@@ -681,6 +687,12 @@ namespace MailKit.Net.Imap
 					results.Relevancy = new List<byte> ();
 
 					do {
+						var number = await engine.Stream!.TryReadNumberAsync (true, ic.CancellationToken, 100).ConfigureAwait (false);
+						if (number.HasValue) {
+							results.Relevancy.Add ((byte) number.Value);
+							continue;
+						}
+
 						token = await engine.ReadTokenAsync (ic.CancellationToken).ConfigureAwait (false);
 
 						if (token.Type == ImapTokenType.CloseParen)

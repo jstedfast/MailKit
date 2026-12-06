@@ -832,11 +832,11 @@ namespace MailKit.Net.Imap {
 			return inputIndex < inputEnd;
 		}
 
-		uint? TryReadPushedNumber (bool nonZero)
+		uint? TryReadPushedNumber (bool nonZero, uint maxValue)
 		{
 			var token = tokens.Peek ();
 
-			if (token.Type == ImapTokenType.Atom && uint.TryParse ((string) token.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var value) && (!nonZero || value != 0)) {
+			if (token.Type == ImapTokenType.Atom && uint.TryParse ((string) token.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var value) && (!nonZero || value != 0) && value <= maxValue) {
 				tokens.Pop ();
 				return value;
 			}
@@ -844,11 +844,11 @@ namespace MailKit.Net.Imap {
 			return null;
 		}
 
-		uint? FinishReadNumber (bool nonZero)
+		uint? FinishReadNumber (bool nonZero, uint maxValue)
 		{
 			var atom = tokenBuilder.AsSpan ();
 
-			if (Utf8Parser.TryParse (atom, out uint value, out int consumed) && consumed == atom.Length && (!nonZero || value != 0))
+			if (Utf8Parser.TryParse (atom, out uint value, out int consumed) && consumed == atom.Length && (!nonZero || value != 0) && value <= maxValue)
 				return value;
 
 			// Preserve the complete spelling for the ordinary parser (including its server workarounds).
@@ -857,12 +857,12 @@ namespace MailKit.Net.Imap {
 			return null;
 		}
 
-		internal uint? TryReadNumber (bool nonZero, CancellationToken cancellationToken)
+		internal uint? TryReadNumber (bool nonZero, CancellationToken cancellationToken, uint maxValue = uint.MaxValue)
 		{
 			CheckDisposed ();
 
 			if (tokens.Count > 0)
-				return TryReadPushedNumber (nonZero);
+				return TryReadPushedNumber (nonZero, maxValue);
 
 			while (!TrySkipWhiteSpace ())
 				ReadAhead (1, cancellationToken);
@@ -875,15 +875,15 @@ namespace MailKit.Net.Imap {
 			while (!TryReadAtomString (ImapTokenType.Atom, tokenBuilder, DefaultSpecials))
 				ReadAhead (1, cancellationToken);
 
-			return FinishReadNumber (nonZero);
+			return FinishReadNumber (nonZero, maxValue);
 		}
 
-		internal async ValueTask<uint?> TryReadNumberAsync (bool nonZero, CancellationToken cancellationToken)
+		internal async ValueTask<uint?> TryReadNumberAsync (bool nonZero, CancellationToken cancellationToken, uint maxValue = uint.MaxValue)
 		{
 			CheckDisposed ();
 
 			if (tokens.Count > 0)
-				return TryReadPushedNumber (nonZero);
+				return TryReadPushedNumber (nonZero, maxValue);
 
 			while (!TrySkipWhiteSpace ())
 				await ReadAheadAsync (1, cancellationToken).ConfigureAwait (false);
@@ -896,7 +896,7 @@ namespace MailKit.Net.Imap {
 			while (!TryReadAtomString (ImapTokenType.Atom, tokenBuilder, DefaultSpecials))
 				await ReadAheadAsync (1, cancellationToken).ConfigureAwait (false);
 
-			return FinishReadNumber (nonZero);
+			return FinishReadNumber (nonZero, maxValue);
 		}
 
 		/// <summary>

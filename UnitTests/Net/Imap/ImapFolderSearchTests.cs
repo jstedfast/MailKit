@@ -705,6 +705,25 @@ namespace UnitTests.Net.Imap {
 			client.Capabilities.Disable (ImapCapability.Sort);
 		}
 
+		[TestCase (false, "0")]
+		[TestCase (true, "0")]
+		[TestCase (false, "00101")]
+		[TestCase (true, "00101")]
+		[TestCase (false, "1.01e2")]
+		[TestCase (true, "1.01e2")]
+		public async Task TestInvalidRelevancyScore (bool doAsync, string score)
+		{
+			var commands = CreateSearchPartialCommands ().Take (6).ToList ();
+			commands.Add (new ImapReplayCommand ("A00000005 UID SEARCH RETURN (RELEVANCY) UNDELETED\r\n",
+				Encoding.ASCII.GetBytes ($"* ESEARCH UID RELEVANCY (1 {score})\r\nA00000005 OK done\r\n")));
+			using var client = new ImapClient { TagPrefix = 'A' };
+			await OpenIndexOrderInbox (client, commands, doAsync);
+
+			var error = doAsync ? Assert.ThrowsAsync<ImapProtocolException> (() => client.Inbox.SearchAsync (SearchOptions.Relevancy, SearchQuery.NotDeleted)) :
+				Assert.Throws<ImapProtocolException> (() => client.Inbox.Search (SearchOptions.Relevancy, SearchQuery.NotDeleted));
+			Assert.That (error.Message, Does.EndWith ("Unexpected atom token: " + score));
+		}
+
 		[TestCase (false)]
 		[TestCase (true)]
 		public async Task TestLegacySearchNumbers (bool doAsync)
@@ -754,7 +773,7 @@ namespace UnitTests.Net.Imap {
 			commands.Add (new ImapReplayCommand ("A00000005 UID SEARCH RETURN (ALL RELEVANCY) UNDELETED\r\n",
 				Encoding.ASCII.GetBytes ("* ESEARCH UID ALL 8,2:4 RELEVANCY (17 91 45 63)\r\nA00000005 OK done\r\n")));
 			commands.Add (new ImapReplayCommand ("A00000006 UID SEARCH RETURN (RELEVANCY COUNT) UNDELETED\r\n",
-				Encoding.ASCII.GetBytes ("* ESEARCH UID COUNT 3 RELEVANCY (34 89 12)\r\nA00000006 OK done\r\n")));
+				Encoding.ASCII.GetBytes ("* ESEARCH UID RELEVANCY (1 8.9e1 100) COUNT 3\r\nA00000006 OK done\r\n")));
 			commands.Add (new ImapReplayCommand ("A00000007 UID SEARCH RETURN (ALL RELEVANCY) UNDELETED\r\n",
 				Encoding.ASCII.GetBytes ("* ESEARCH UID ALL 8,2:4 RELEVANCY (17 91 45)\r\nA00000007 OK done\r\n")));
 
@@ -774,7 +793,7 @@ namespace UnitTests.Net.Imap {
 
 			Assert.That (results.UniqueIds, Is.Empty);
 			Assert.That (results.Count, Is.EqualTo (3));
-			Assert.That (results.Relevancy, Is.EqualTo (descending ? new byte[] { 12, 89, 34 } : new byte[] { 34, 89, 12 }));
+			Assert.That (results.Relevancy, Is.EqualTo (descending ? new byte[] { 100, 89, 1 } : new byte[] { 1, 89, 100 }));
 
 			if (doAsync)
 				Assert.ThrowsAsync<ImapProtocolException> (() => client.Inbox.SortAsync (allScores, query, order));

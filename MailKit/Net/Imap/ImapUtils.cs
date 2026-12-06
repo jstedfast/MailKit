@@ -2975,17 +2975,20 @@ namespace MailKit.Net.Imap {
 
 		static MessageThread ParseThreadNode (ImapEngine engine, uint uidValidity, Stack<(MessageThread Thread, MessageThread Node)> parents, CancellationToken cancellationToken)
 		{
-			var token = engine.ReadToken (cancellationToken);
+			uint? uid;
 
-			while (token.Type == ImapTokenType.OpenParen) {
+			while (!(uid = engine.Stream!.TryReadNumber (true, cancellationToken)).HasValue) {
+				var token = engine.ReadToken (cancellationToken);
+				if (token.Type != ImapTokenType.OpenParen) {
+					uid = ImapEngine.ParseNumber (token, true, ImapEngine.GenericUntaggedResponseSyntaxErrorFormat, "THREAD", token);
+					break;
+				}
+
 				var dummy = new MessageThread ((UniqueId?) null);
 				parents.Push ((dummy, dummy));
-				token = engine.ReadToken (cancellationToken);
 			}
 
-			var uid = ImapEngine.ParseNumber (token, true, ImapEngine.GenericUntaggedResponseSyntaxErrorFormat, "THREAD", token);
-
-			return new MessageThread (new UniqueId (uidValidity, uid));
+			return new MessageThread (new UniqueId (uidValidity, uid.Value));
 		}
 
 		static MessageThread ParseThread (ImapEngine engine, uint uidValidity, CancellationToken cancellationToken)
@@ -2995,44 +2998,56 @@ namespace MailKit.Net.Imap {
 			var node = thread;
 
 			while (true) {
-				var token = engine.ReadToken (cancellationToken);
+				var uid = thread.UniqueId.HasValue ? engine.Stream!.TryReadNumber (true, cancellationToken) : null;
 
-				if (token.Type == ImapTokenType.CloseParen) {
-					if (parents.Count == 0)
-						return thread;
+				if (!uid.HasValue) {
+					var token = engine.ReadToken (cancellationToken);
 
-					var parent = parents.Pop ();
-					parent.Node.Children.Add (thread);
-					thread = parent.Thread;
-					node = parent.Node;
-				} else if (token.Type == ImapTokenType.OpenParen) {
-					parents.Push ((thread, node));
-					node = thread = ParseThreadNode (engine, uidValidity, parents, cancellationToken);
-				} else {
+					if (token.Type == ImapTokenType.CloseParen) {
+						if (parents.Count == 0)
+							return thread;
+
+						var parent = parents.Pop ();
+						parent.Node.Children.Add (thread);
+						thread = parent.Thread;
+						node = parent.Node;
+						continue;
+					}
+
+					if (token.Type == ImapTokenType.OpenParen) {
+						parents.Push ((thread, node));
+						node = thread = ParseThreadNode (engine, uidValidity, parents, cancellationToken);
+						continue;
+					}
+
 					if (!thread.UniqueId.HasValue)
 						throw ImapEngine.UnexpectedToken (ImapEngine.GenericUntaggedResponseSyntaxErrorFormat, "THREAD", token);
 
-					var uid = ImapEngine.ParseNumber (token, true, ImapEngine.GenericUntaggedResponseSyntaxErrorFormat, "THREAD", token);
-					var child = new MessageThread (new UniqueId (uidValidity, uid));
-					node.Children.Add (child);
-					node = child;
+					uid = ImapEngine.ParseNumber (token, true, ImapEngine.GenericUntaggedResponseSyntaxErrorFormat, "THREAD", token);
 				}
+
+				var child = new MessageThread (new UniqueId (uidValidity, uid.Value));
+				node.Children.Add (child);
+				node = child;
 			}
 		}
 
 		static async Task<MessageThread> ParseThreadNodeAsync (ImapEngine engine, uint uidValidity, Stack<(MessageThread Thread, MessageThread Node)> parents, CancellationToken cancellationToken)
 		{
-			var token = await engine.ReadTokenAsync (cancellationToken).ConfigureAwait (false);
+			uint? uid;
 
-			while (token.Type == ImapTokenType.OpenParen) {
+			while (!(uid = await engine.Stream!.TryReadNumberAsync (true, cancellationToken).ConfigureAwait (false)).HasValue) {
+				var token = await engine.ReadTokenAsync (cancellationToken).ConfigureAwait (false);
+				if (token.Type != ImapTokenType.OpenParen) {
+					uid = ImapEngine.ParseNumber (token, true, ImapEngine.GenericUntaggedResponseSyntaxErrorFormat, "THREAD", token);
+					break;
+				}
+
 				var dummy = new MessageThread ((UniqueId?) null);
 				parents.Push ((dummy, dummy));
-				token = await engine.ReadTokenAsync (cancellationToken).ConfigureAwait (false);
 			}
 
-			var uid = ImapEngine.ParseNumber (token, true, ImapEngine.GenericUntaggedResponseSyntaxErrorFormat, "THREAD", token);
-
-			return new MessageThread (new UniqueId (uidValidity, uid));
+			return new MessageThread (new UniqueId (uidValidity, uid.Value));
 		}
 
 		static async Task<MessageThread> ParseThreadAsync (ImapEngine engine, uint uidValidity, CancellationToken cancellationToken)
@@ -3042,28 +3057,37 @@ namespace MailKit.Net.Imap {
 			var node = thread;
 
 			while (true) {
-				var token = await engine.ReadTokenAsync (cancellationToken).ConfigureAwait (false);
+				var uid = thread.UniqueId.HasValue ? await engine.Stream!.TryReadNumberAsync (true, cancellationToken).ConfigureAwait (false) : null;
 
-				if (token.Type == ImapTokenType.CloseParen) {
-					if (parents.Count == 0)
-						return thread;
+				if (!uid.HasValue) {
+					var token = await engine.ReadTokenAsync (cancellationToken).ConfigureAwait (false);
 
-					var parent = parents.Pop ();
-					parent.Node.Children.Add (thread);
-					thread = parent.Thread;
-					node = parent.Node;
-				} else if (token.Type == ImapTokenType.OpenParen) {
-					parents.Push ((thread, node));
-					node = thread = await ParseThreadNodeAsync (engine, uidValidity, parents, cancellationToken).ConfigureAwait (false);
-				} else {
+					if (token.Type == ImapTokenType.CloseParen) {
+						if (parents.Count == 0)
+							return thread;
+
+						var parent = parents.Pop ();
+						parent.Node.Children.Add (thread);
+						thread = parent.Thread;
+						node = parent.Node;
+						continue;
+					}
+
+					if (token.Type == ImapTokenType.OpenParen) {
+						parents.Push ((thread, node));
+						node = thread = await ParseThreadNodeAsync (engine, uidValidity, parents, cancellationToken).ConfigureAwait (false);
+						continue;
+					}
+
 					if (!thread.UniqueId.HasValue)
 						throw ImapEngine.UnexpectedToken (ImapEngine.GenericUntaggedResponseSyntaxErrorFormat, "THREAD", token);
 
-					var uid = ImapEngine.ParseNumber (token, true, ImapEngine.GenericUntaggedResponseSyntaxErrorFormat, "THREAD", token);
-					var child = new MessageThread (new UniqueId (uidValidity, uid));
-					node.Children.Add (child);
-					node = child;
+					uid = ImapEngine.ParseNumber (token, true, ImapEngine.GenericUntaggedResponseSyntaxErrorFormat, "THREAD", token);
 				}
+
+				var child = new MessageThread (new UniqueId (uidValidity, uid.Value));
+				node.Children.Add (child);
+				node = child;
 			}
 		}
 

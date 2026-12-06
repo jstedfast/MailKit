@@ -4244,7 +4244,7 @@ namespace UnitTests.Net.Imap {
 			for (int i = 0; i < depth; i++)
 				builder.Append (dummy ? "(" : "(1 2 ");
 
-			builder.Append ("(3 4)");
+			builder.Append ("(3.0 4e0)");
 
 			for (int i = 0; i < depth; i++)
 				builder.Append ("(5))");
@@ -4317,6 +4317,8 @@ namespace UnitTests.Net.Imap {
 		[TestCase ("()\r\n")]
 		[TestCase ("(1 (2)\r\n")]
 		[TestCase ("((1) 2)\r\n")]
+		[TestCase ("(0)\r\n")]
+		[TestCase ("(1 42x)\r\n")]
 		public void TestParseMalformedThread (string text)
 		{
 			using var memory = new MemoryStream (Encoding.ASCII.GetBytes (text), false);
@@ -4330,6 +4332,8 @@ namespace UnitTests.Net.Imap {
 		[TestCase ("()\r\n")]
 		[TestCase ("(1 (2)\r\n")]
 		[TestCase ("((1) 2)\r\n")]
+		[TestCase ("(0)\r\n")]
+		[TestCase ("(1 42x)\r\n")]
 		public void TestParseMalformedThreadAsync (string text)
 		{
 			using var memory = new MemoryStream (Encoding.ASCII.GetBytes (text), false);
