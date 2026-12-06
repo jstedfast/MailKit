@@ -782,7 +782,7 @@ namespace MailKit.Net.Imap
 
 			do {
 				// keep reading UIDs until we get to the end of the line or until we get a "(MODSEQ ####)"
-				var number = engine.Stream!.TryReadNonZeroNumber (ic.CancellationToken);
+				var number = engine.Stream!.TryReadNumber (true, ic.CancellationToken);
 
 				if (number.HasValue) {
 					uid = number.Value;
@@ -842,7 +842,7 @@ namespace MailKit.Net.Imap
 
 			do {
 				// keep reading UIDs until we get to the end of the line or until we get a "(MODSEQ ####)"
-				var number = await engine.Stream!.TryReadNonZeroNumberAsync (ic.CancellationToken).ConfigureAwait (false);
+				var number = await engine.Stream!.TryReadNumberAsync (true, ic.CancellationToken).ConfigureAwait (false);
 
 				if (number.HasValue) {
 					uid = number.Value;

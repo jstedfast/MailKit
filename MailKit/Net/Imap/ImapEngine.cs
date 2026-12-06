@@ -642,6 +642,34 @@ namespace MailKit.Net.Imap {
 				throw UnexpectedToken (format, args);
 		}
 
+		internal uint ReadNonZeroNumber (string item, CancellationToken cancellationToken)
+		{
+			var number = Stream!.TryReadNumber (true, cancellationToken);
+
+			if (number.HasValue)
+				return number.Value;
+
+			// Fall back to reading the token as a string & parsing it (which has specialty
+			// work-around logic for IMAP servers that incorrectly use exponent notation.
+			var token = ReadToken (cancellationToken);
+
+			return ParseNumber (token, true, GenericItemSyntaxErrorFormat, item, token);
+		}
+
+		internal async ValueTask<uint> ReadNonZeroNumberAsync (string item, CancellationToken cancellationToken)
+		{
+			var number = await Stream!.TryReadNumberAsync (true, cancellationToken).ConfigureAwait (false);
+
+			if (number.HasValue)
+				return number.Value;
+
+			// Fall back to reading the token as a string & parsing it (which has specialty
+			// work-around logic for IMAP servers that incorrectly use exponent notation.
+			var token = await ReadTokenAsync (cancellationToken).ConfigureAwait (false);
+
+			return ParseNumber (token, true, GenericItemSyntaxErrorFormat, item, token);
+		}
+
 		internal static uint ParseNumber (ImapToken token, bool nonZero, string format, params object[] args)
 		{
 			AssertToken (token, ImapTokenType.Atom, format, args);
@@ -2916,6 +2944,43 @@ namespace MailKit.Net.Imap {
 			return false;
 		}
 
+		Task ProcessUntaggedNumericResponse (ImapCommand ic, ImapFolder? folder, uint number, ImapToken token, bool doAsync, CancellationToken cancellationToken)
+		{
+			AssertToken (token, ImapTokenType.Atom, "Syntax error in untagged response. {0}", token);
+
+			var atom = (string) token.Value;
+			int index = (int) number - 1;
+
+			if (ic.UntaggedHandlers.TryGetValue (atom, out var handler))
+				return handler (this, ic, index, doAsync);
+
+			if (folder != null) {
+				if (atom.Equals ("EXISTS", StringComparison.OrdinalIgnoreCase)) {
+					folder.OnExists ((int) number);
+				} else if (atom.Equals ("EXPUNGE", StringComparison.OrdinalIgnoreCase)) {
+					if (number == 0)
+						throw UnexpectedToken ("Syntax error in untagged EXPUNGE response. Unexpected message index: 0");
+
+					folder.OnExpunge (index);
+				} else if (atom.Equals ("FETCH", StringComparison.OrdinalIgnoreCase)) {
+					// Apparently Courier-IMAP (2004) will reply with "* 0 FETCH ..." sometimes.
+					// See https://github.com/jstedfast/MailKit/issues/428 for details.
+
+					//if (number == 0)
+					//      throw UnexpectedToken ("Syntax error in untagged FETCH response. Unexpected message index: 0");
+
+					if (doAsync)
+						return folder.OnUntaggedFetchResponseAsync (this, index, cancellationToken);
+
+					folder.OnUntaggedFetchResponse (this, index, cancellationToken);
+				} else if (atom.Equals ("RECENT", StringComparison.OrdinalIgnoreCase)) {
+					folder.OnRecent ((int) number);
+				}
+			}
+
+			return Task.CompletedTask;
+		}
+
 		/// <summary>
 		/// Processes an untagged response.
 		/// </summary>
@@ -2924,10 +2989,17 @@ namespace MailKit.Net.Imap {
 		/// <param name="cancellationToken">The cancellation token.</param>
 		internal void ProcessUntaggedResponse (ImapCommand ic, CancellationToken cancellationToken)
 		{
+			var number = Stream!.TryReadNumber (false, cancellationToken);
 			var token = ReadToken (cancellationToken);
 			var folder = ic.Folder ?? Selected;
 			ImapUntaggedHandler? handler;
 			string atom;
+
+			if (number.HasValue) {
+				ProcessUntaggedNumericResponse (ic, folder, number.Value, token, doAsync: false, cancellationToken);
+				SkipLine (cancellationToken);
+				return;
+			}
 
 			// Note: work around broken IMAP servers such as home.pl which sends "* [COPYUID ...]" resp-codes
 			// See https://github.com/jstedfast/MailKit/issues/115#issuecomment-313684616 for details.
@@ -3011,43 +3083,7 @@ namespace MailKit.Net.Imap {
 					ic.ResponseText = token.Value.ToString () + text;
 				}
 			} else {
-				if (uint.TryParse (atom, NumberStyles.None, CultureInfo.InvariantCulture, out uint number)) {
-					// we probably have something like "* 1 EXISTS"
-					token = ReadToken (cancellationToken);
-
-					AssertToken (token, ImapTokenType.Atom, "Syntax error in untagged response. {0}", token);
-
-					atom = (string) token.Value;
-
-					if (ic.UntaggedHandlers.TryGetValue (atom, out handler)) {
-						// the command registered an untagged handler for this atom...
-						handler (this, ic, (int) number - 1, false).GetAwaiter ().GetResult ();
-					} else if (folder != null) {
-						if (atom.Equals ("EXISTS", StringComparison.OrdinalIgnoreCase)) {
-							folder.OnExists ((int) number);
-						} else if (atom.Equals ("EXPUNGE", StringComparison.OrdinalIgnoreCase)) {
-							if (number == 0)
-								throw UnexpectedToken ("Syntax error in untagged EXPUNGE response. Unexpected message index: 0");
-
-							folder.OnExpunge ((int) number - 1);
-						} else if (atom.Equals ("FETCH", StringComparison.OrdinalIgnoreCase)) {
-							// Apparently Courier-IMAP (2004) will reply with "* 0 FETCH ..." sometimes.
-							// See https://github.com/jstedfast/MailKit/issues/428 for details.
-							//if (number == 0)
-							//	throw UnexpectedToken ("Syntax error in untagged FETCH response. Unexpected message index: 0");
-
-							folder.OnUntaggedFetchResponse (this, (int) number - 1, cancellationToken);
-						} else if (atom.Equals ("RECENT", StringComparison.OrdinalIgnoreCase)) {
-							folder.OnRecent ((int) number);
-						} else {
-							//Debug.WriteLine ("Unhandled untagged response: * {0} {1}", number, atom);
-						}
-					} else {
-						//Debug.WriteLine ("Unhandled untagged response: * {0} {1}", number, atom);
-					}
-
-					SkipLine (cancellationToken);
-				} else if (ic.UntaggedHandlers.TryGetValue (atom, out handler)) {
+				if (ic.UntaggedHandlers.TryGetValue (atom, out handler)) {
 					// the command registered an untagged handler for this atom...
 					handler (this, ic, -1, false).GetAwaiter ().GetResult ();
 					SkipLine (cancellationToken);
@@ -3082,10 +3118,17 @@ namespace MailKit.Net.Imap {
 		/// <param name="cancellationToken">The cancellation token.</param>
 		internal async Task ProcessUntaggedResponseAsync (ImapCommand ic, CancellationToken cancellationToken)
 		{
+			var number = await Stream!.TryReadNumberAsync (false, cancellationToken).ConfigureAwait (false);
 			var token = await ReadTokenAsync (cancellationToken).ConfigureAwait (false);
 			var folder = ic.Folder ?? Selected;
 			ImapUntaggedHandler? handler;
 			string atom;
+
+			if (number.HasValue) {
+				await ProcessUntaggedNumericResponse (ic, folder, number.Value, token, doAsync: true, cancellationToken).ConfigureAwait (false);
+				await SkipLineAsync (cancellationToken).ConfigureAwait (false);
+				return;
+			}
 
 			// Note: work around broken IMAP servers such as home.pl which sends "* [COPYUID ...]" resp-codes
 			// See https://github.com/jstedfast/MailKit/issues/115#issuecomment-313684616 for details.
@@ -3169,43 +3212,7 @@ namespace MailKit.Net.Imap {
 					ic.ResponseText = token.Value.ToString () + text;
 				}
 			} else {
-				if (uint.TryParse (atom, NumberStyles.None, CultureInfo.InvariantCulture, out uint number)) {
-					// we probably have something like "* 1 EXISTS"
-					token = await ReadTokenAsync (cancellationToken).ConfigureAwait (false);
-
-					AssertToken (token, ImapTokenType.Atom, "Syntax error in untagged response. {0}", token);
-
-					atom = (string) token.Value;
-
-					if (ic.UntaggedHandlers.TryGetValue (atom, out handler)) {
-						// the command registered an untagged handler for this atom...
-						await handler (this, ic, (int) number - 1, doAsync: true).ConfigureAwait (false);
-					} else if (folder != null) {
-						if (atom.Equals ("EXISTS", StringComparison.OrdinalIgnoreCase)) {
-							folder.OnExists ((int) number);
-						} else if (atom.Equals ("EXPUNGE", StringComparison.OrdinalIgnoreCase)) {
-							if (number == 0)
-								throw UnexpectedToken ("Syntax error in untagged EXPUNGE response. Unexpected message index: 0");
-
-							folder.OnExpunge ((int) number - 1);
-						} else if (atom.Equals ("FETCH", StringComparison.OrdinalIgnoreCase)) {
-							// Apparently Courier-IMAP (2004) will reply with "* 0 FETCH ..." sometimes.
-							// See https://github.com/jstedfast/MailKit/issues/428 for details.
-							//if (number == 0)
-							//	throw UnexpectedToken ("Syntax error in untagged FETCH response. Unexpected message index: 0");
-
-							await folder.OnUntaggedFetchResponseAsync (this, (int) number - 1, cancellationToken).ConfigureAwait (false);
-						} else if (atom.Equals ("RECENT", StringComparison.OrdinalIgnoreCase)) {
-							folder.OnRecent ((int) number);
-						} else {
-							//Debug.WriteLine ("Unhandled untagged response: * {0} {1}", number, atom);
-						}
-					} else {
-						//Debug.WriteLine ("Unhandled untagged response: * {0} {1}", number, atom);
-					}
-
-					await SkipLineAsync (cancellationToken).ConfigureAwait (false);
-				} else if (ic.UntaggedHandlers.TryGetValue (atom, out handler)) {
+				if (ic.UntaggedHandlers.TryGetValue (atom, out handler)) {
 					// the command registered an untagged handler for this atom...
 					await handler (this, ic, -1, doAsync: true).ConfigureAwait (false);
 					await SkipLineAsync (cancellationToken).ConfigureAwait (false);

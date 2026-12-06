@@ -458,9 +458,7 @@ namespace MailKit.Net.Imap
 
 					ImapEngine.AssertToken (token, ImapTokenType.CloseParen, ImapEngine.GenericItemSyntaxErrorFormat, atom, token);
 				} else if (atom.Equals ("UID", StringComparison.OrdinalIgnoreCase)) {
-					token = engine.ReadToken (cancellationToken);
-
-					value = ImapEngine.ParseNumber (token, true, ImapEngine.GenericItemSyntaxErrorFormat, atom, token);
+					value = engine.ReadNonZeroNumber (atom, cancellationToken);
 
 					message.UniqueId = new UniqueId (UidValidity, value);
 					message.Fields |= MessageSummaryItems.UniqueId;
@@ -702,9 +700,7 @@ namespace MailKit.Net.Imap
 
 					ImapEngine.AssertToken (token, ImapTokenType.CloseParen, ImapEngine.GenericItemSyntaxErrorFormat, atom, token);
 				} else if (atom.Equals ("UID", StringComparison.OrdinalIgnoreCase)) {
-					token = await engine.ReadTokenAsync (cancellationToken).ConfigureAwait (false);
-
-					value = ImapEngine.ParseNumber (token, true, ImapEngine.GenericItemSyntaxErrorFormat, atom, token);
+					value = await engine.ReadNonZeroNumberAsync (atom, cancellationToken).ConfigureAwait (false);
 
 					message.UniqueId = new UniqueId (UidValidity, value);
 					message.Fields |= MessageSummaryItems.UniqueId;
@@ -2281,9 +2277,7 @@ namespace MailKit.Net.Imap
 					section = new Section (stream, index, uid, name, offset, length);
 					ctx.Add (section, ic.CancellationToken);
 				} else if (atom.Equals ("UID", StringComparison.OrdinalIgnoreCase)) {
-					token = engine.ReadToken (ic.CancellationToken);
-
-					value = ImapEngine.ParseNumber (token, true, ImapEngine.GenericItemSyntaxErrorFormat, atom, token);
+					value = engine.ReadNonZeroNumber (atom, ic.CancellationToken);
 					uid = new UniqueId (UidValidity, value);
 
 					ctx.SetUniqueId (index, uid.Value, ic.CancellationToken);
@@ -2524,9 +2518,7 @@ namespace MailKit.Net.Imap
 					section = new Section (stream, index, uid, name, offset, length);
 					await ctx.AddAsync (section, ic.CancellationToken).ConfigureAwait (false);
 				} else if (atom.Equals ("UID", StringComparison.OrdinalIgnoreCase)) {
-					token = await engine.ReadTokenAsync (ic.CancellationToken).ConfigureAwait (false);
-
-					value = ImapEngine.ParseNumber (token, true, ImapEngine.GenericItemSyntaxErrorFormat, atom, token);
+					value = await engine.ReadNonZeroNumberAsync (atom, ic.CancellationToken).ConfigureAwait (false);
 					uid = new UniqueId (UidValidity, value);
 
 					await ctx.SetUniqueIdAsync (index, uid.Value, ic.CancellationToken).ConfigureAwait (false);
