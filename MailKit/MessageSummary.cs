@@ -73,6 +73,16 @@ namespace MailKit {
 			Index = index;
 		}
 
+		internal static MessageIdList CreateParsedReferences (IEnumerable<string> parsedIds)
+		{
+			var references = new MessageIdList ();
+
+			foreach (var id in parsedIds)
+				references.AddParsed (id);
+
+			return references;
+		}
+
 		[MemberNotNull (nameof (normalizedSubject))]
 		void UpdateThreadableSubject ()
 		{

@@ -1118,6 +1118,7 @@ namespace UnitTests.Net.Imap {
 
 				var messages = inbox.Fetch (UniqueIdRange.All, request);
 				Assert.That (messages, Has.Count.EqualTo (6), "UID FETCH");
+				Assert.That (messages[0].References, Is.EqualTo (new[] { "before@example.com", "<broken", "after@example.com" }));
 				for (int i = 0; i < messages.Count; i++)
 					Assert.That (messages[i].Fields, Is.EqualTo (request.Items | MessageSummaryItems.Headers | MessageSummaryItems.References), "UID FETCH fields");
 
@@ -1175,6 +1176,7 @@ namespace UnitTests.Net.Imap {
 
 				var messages = await inbox.FetchAsync (UniqueIdRange.All, request);
 				Assert.That (messages, Has.Count.EqualTo (6), "UID FETCH");
+				Assert.That (messages[0].References, Is.EqualTo (new[] { "before@example.com", "<broken", "after@example.com" }));
 				for (int i = 0; i < messages.Count; i++)
 					Assert.That (messages[i].Fields, Is.EqualTo (request.Items | MessageSummaryItems.Headers | MessageSummaryItems.References), "UID FETCH fields");
 

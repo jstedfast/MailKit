@@ -297,6 +297,16 @@ namespace MailKit.Net.Imap
 
 		delegate void FetchSummaryItemsCompletedCallback (MessageSummary message);
 
+		static MessageIdList ParseReferences (HeaderList headers)
+		{
+			if (!headers.TryGetHeader (HeaderId.References, out var header))
+				return new MessageIdList ();
+
+			var rawValue = header.RawValue;
+
+			return MessageSummary.CreateParsedReferences (MimeUtils.EnumerateReferences (rawValue, 0, rawValue.Length));
+		}
+
 		void ParseSummaryItems (ImapEngine engine, MessageSummary message, FetchSummaryItemsCompletedCallback completed, CancellationToken cancellationToken)
 		{
 			var token = engine.ReadToken (cancellationToken);
@@ -325,7 +335,6 @@ namespace MailKit.Net.Imap
 				string format;
 				ulong value64;
 				uint value;
-				int idx;
 
 				if (atom.Equals ("INTERNALDATE", StringComparison.OrdinalIgnoreCase)) {
 					message.InternalDate = ReadDateTimeOffsetToken (engine, atom, cancellationToken);
@@ -408,16 +417,7 @@ namespace MailKit.Net.Imap
 						// consume any remaining literal data... (typically extra blank lines)
 						ReadLiteralData (engine, cancellationToken);
 
-						message.References = new MessageIdList ();
-
-						if ((idx = message.Headers.IndexOf (HeaderId.References)) != -1) {
-							var references = message.Headers[idx];
-							var rawValue = references.RawValue;
-
-							foreach (var msgid in MimeUtils.EnumerateReferences (rawValue, 0, rawValue.Length))
-								message.References.Add (msgid);
-						}
-
+						message.References = ParseReferences (message.Headers);
 						message.Fields |= MessageSummaryItems.Headers;
 
 						if (referencesField)
@@ -567,7 +567,6 @@ namespace MailKit.Net.Imap
 				string format;
 				ulong value64;
 				uint value;
-				int idx;
 
 				if (atom.Equals ("INTERNALDATE", StringComparison.OrdinalIgnoreCase)) {
 					message.InternalDate = await ReadDateTimeOffsetTokenAsync (engine, atom, cancellationToken).ConfigureAwait (false);
@@ -650,16 +649,7 @@ namespace MailKit.Net.Imap
 						// consume any remaining literal data... (typically extra blank lines)
 						await ReadLiteralDataAsync (engine, cancellationToken).ConfigureAwait (false);
 
-						message.References = new MessageIdList ();
-
-						if ((idx = message.Headers.IndexOf (HeaderId.References)) != -1) {
-							var references = message.Headers[idx];
-							var rawValue = references.RawValue;
-
-							foreach (var msgid in MimeUtils.EnumerateReferences (rawValue, 0, rawValue.Length))
-								message.References.Add (msgid);
-						}
-
+						message.References = ParseReferences (message.Headers);
 						message.Fields |= MessageSummaryItems.Headers;
 
 						if (referencesField)

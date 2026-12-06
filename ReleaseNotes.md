@@ -25,6 +25,8 @@
 
 ### IMAP fixes
 
+* IMAP message summaries now preserve the same `References` IDs as MimeKit's
+  message parser instead of failing the fetch on IDs rejected by `MessageIdList.Add`.
 * MailKit now validates header field names and encodes header and annotation names as IMAP
   arguments so punctuation in a name is not interpreted as command syntax.
 * MailKit now uses the low 32 bits of oversized IMAP `UIDVALIDITY` values sent by some servers

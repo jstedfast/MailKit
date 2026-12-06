@@ -1,5 +1,6 @@
-* 1 FETCH (UID 1 FLAGS (\Seen) BODY[HEADER] {275}
+* 1 FETCH (UID 1 FLAGS (\Seen) BODY[HEADER] {339}
 Date: Thu, 03 Mar 2016 12:25:01 -0500
+References: <before@example.com> <<broken> <after@example.com>
 Subject: text/plain message
 From: "Example From" <from@example.com>
 Reply-To: "Example Reply-To" <reply-to@example.com>
