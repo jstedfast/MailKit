@@ -292,7 +292,18 @@ namespace MailKit {
 		void BinaryInsertAscending (uint uid)
 		{
 			int min = 0, max = ranges.Count;
+			var last = ranges[max - 1];
 			int i;
+
+			if (uid > last.End) {
+				if (uid == last.End + 1)
+					ranges[max - 1] = new Range (last.Start, uid);
+				else
+					ranges.Add (new Range (uid, uid));
+
+				count++;
+				return;
+			}
 
 			do {
 				i = min + ((max - min) / 2);
