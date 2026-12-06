@@ -96,33 +96,9 @@ namespace MailKit
 			return TextEncodings.GetString (buffer, 0, length);
 		}
 
-		public bool Equals (string value, bool ignoreCase = false)
+		public ReadOnlySpan<byte> AsSpan ()
 		{
-			if (length == value.Length) {
-				if (ignoreCase) {
-					for (int i = 0; i < length; i++) {
-						uint a = (uint) buffer[i];
-						uint b = (uint) value[i];
-
-						if ((a - 'a') <= 'z' - 'a')
-							a -= 0x20;
-						if ((b - 'a') <= 'z' - 'a')
-							b -= 0x20;
-
-						if (a != b)
-							return false;
-					}
-				} else {
-					for (int i = 0; i < length; i++) {
-						if (value[i] != (char) buffer[i])
-							return false;
-					}
-				}
-
-				return true;
-			}
-
-			return false;
+			return buffer.AsSpan (0, length);
 		}
 
 		public void TrimNewLine ()

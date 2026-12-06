@@ -24,8 +24,8 @@
 // THE SOFTWARE.
 //
 
+using System;
 using System.Globalization;
-using System.Collections.Generic;
 
 using MimeKit.Utils;
 
@@ -59,18 +59,20 @@ namespace MailKit.Net.Imap {
 		public static readonly ImapToken Nil = new ImapToken (ImapTokenType.Nil, "NIL");
 		public static readonly ImapToken Eoln = new ImapToken (ImapTokenType.Eoln, '\n');
 
-		static readonly ImapToken[] CommonMessageFlagTokens = new ImapToken[] {
-			new ImapToken (ImapTokenType.Flag, "\\Answered"),
-			new ImapToken (ImapTokenType.Flag, "\\Deleted"),
-			new ImapToken (ImapTokenType.Flag, "\\Draft"),
-			new ImapToken (ImapTokenType.Flag, "\\Flagged"),
-			new ImapToken (ImapTokenType.Flag, "\\Recent"),
-			new ImapToken (ImapTokenType.Flag, "\\Seen"),
-			new ImapToken (ImapTokenType.Flag, "\\*")
-		};
+		static readonly ImapToken Answered = new ImapToken (ImapTokenType.Flag, "\\Answered");
+		static readonly ImapToken Deleted = new ImapToken (ImapTokenType.Flag, "\\Deleted");
+		static readonly ImapToken Draft = new ImapToken (ImapTokenType.Flag, "\\Draft");
+		static readonly ImapToken Flagged = new ImapToken (ImapTokenType.Flag, "\\Flagged");
+		static readonly ImapToken Recent = new ImapToken (ImapTokenType.Flag, "\\Recent");
+		static readonly ImapToken Seen = new ImapToken (ImapTokenType.Flag, "\\Seen");
+		static readonly ImapToken Wildcard = new ImapToken (ImapTokenType.Flag, "\\*");
 
-		static readonly List<ImapToken> NilTokens = new List<ImapToken> (6) {
-			Nil
+		// Indexed by the three lowercase bits (N = 4, I = 2, L = 1).
+		static readonly ImapToken[] NilTokens = {
+			Nil, new ImapToken (ImapTokenType.Nil, "NIl"),
+			new ImapToken (ImapTokenType.Nil, "NiL"), new ImapToken (ImapTokenType.Nil, "Nil"),
+			new ImapToken (ImapTokenType.Nil, "nIL"), new ImapToken (ImapTokenType.Nil, "nIl"),
+			new ImapToken (ImapTokenType.Nil, "niL"), new ImapToken (ImapTokenType.Nil, "nil")
 		};
 
 		static readonly ImapToken Ok = new ImapToken (ImapTokenType.Atom, "OK");
@@ -82,9 +84,10 @@ namespace MailKit.Net.Imap {
 		static readonly ImapToken Envelope = new ImapToken (ImapTokenType.Atom, "ENVELOPE");
 		static readonly ImapToken Flags = new ImapToken (ImapTokenType.Atom, "FLAGS");
 		//static readonly ImapToken Header = new ImapToken (ImapTokenType.Atom, "HEADER");
-		//static readonly ImapToken HeaderFields = new ImapToken (ImapTokenType.Atom, "HEADER.FIELDS");
+		static readonly ImapToken HeaderFields = new ImapToken (ImapTokenType.Atom, "HEADER.FIELDS");
 		static readonly ImapToken InternalDate = new ImapToken (ImapTokenType.Atom, "INTERNALDATE");
 		static readonly ImapToken ModSeq = new ImapToken (ImapTokenType.Atom, "MODSEQ");
+		static readonly ImapToken References = new ImapToken (ImapTokenType.Atom, "REFERENCES");
 		static readonly ImapToken Rfc822Size = new ImapToken (ImapTokenType.Atom, "RFC822.SIZE");
 		//static readonly ImapToken SaveDate = new ImapToken (ImapTokenType.Atom, "SAVEDATE");
 		//static readonly ImapToken ThreadId = new ImapToken (ImapTokenType.Atom, "THREADID");
@@ -123,69 +126,91 @@ namespace MailKit.Net.Imap {
 			return new ImapToken (type, literalLength);
 		}
 
-		public static ImapToken Create (ImapTokenType type, ByteArrayBuilder builder)
+		static bool EqualsLowercaseAscii (ReadOnlySpan<byte> text, ReadOnlySpan<byte> lowercase)
 		{
-			string value;
+			if (text.Length != lowercase.Length)
+				return false;
 
-			if (type == ImapTokenType.Flag) {
-				foreach (var token in CommonMessageFlagTokens) {
-					value = (string) token.Value;
+			for (int i = 0; i < text.Length; i++) {
+				var c = text[i];
 
-					if (builder.Equals (value, true))
-						return token;
-				}
-			} else if (type == ImapTokenType.Atom) {
-				if (builder.Equals ("NIL", true)) {
-					// Look for the cached NIL token that matches this capitalization.
-					lock (NilTokens) {
-						foreach (var token in NilTokens) {
-							value = (string) token.Value;
+				if (c >= 'A' && c <= 'Z')
+					c += 0x20;
 
-							if (builder.Equals (value))
-								return token;
-						}
-
-						// Add this new variation to our NIL token cache.
-						var nil = new ImapToken (ImapTokenType.Nil, builder.ToString ());
-						NilTokens.Add (nil);
-
-						return nil;
-					}
-				}
-
-				if (builder.Equals ("+", false))
-					return Plus;
-				if (builder.Equals ("OK", false))
-					return Ok;
-				if (builder.Equals ("FETCH", false))
-					return Fetch;
-				if (builder.Equals ("BODY", false))
-					return Body;
-				if (builder.Equals ("BODYSTRUCTURE", false))
-					return BodyStructure;
-				if (builder.Equals ("ENVELOPE", false))
-					return Envelope;
-				if (builder.Equals ("FLAGS", false))
-					return Flags;
-				if (builder.Equals ("INTERNALDATE", false))
-					return InternalDate;
-				if (builder.Equals ("MODSEQ", false))
-					return ModSeq;
-				if (builder.Equals ("RFC822.SIZE", false))
-					return Rfc822Size;
-				if (builder.Equals ("UID", false))
-					return Uid;
-				if (builder.Equals ("X-GM-LABELS", false))
-					return XGMLabels;
-				if (builder.Equals ("X-GM-MSGID", false))
-					return XGMMsgId;
-				if (builder.Equals ("X-GM-THRID", false))
-					return XGMThrId;
+				if (c != lowercase[i])
+					return false;
 			}
 
-			value = builder.ToString ();
+			return true;
+		}
 
-			return new ImapToken (type, value);
+		static ImapToken? GetCommonFlag (ReadOnlySpan<byte> text)
+		{
+			switch (text.Length) {
+			case 2: return text.SequenceEqual ("\\*"u8) ? Wildcard : null;
+			case 5: return EqualsLowercaseAscii (text, "\\seen"u8) ? Seen : null;
+			case 6: return EqualsLowercaseAscii (text, "\\draft"u8) ? Draft : null;
+			case 7: return EqualsLowercaseAscii (text, "\\recent"u8) ? Recent : null;
+			case 8:
+				if (EqualsLowercaseAscii (text, "\\deleted"u8))
+					return Deleted;
+				return EqualsLowercaseAscii (text, "\\flagged"u8) ? Flagged : null;
+			case 9: return EqualsLowercaseAscii (text, "\\answered"u8) ? Answered : null;
+			default: return null;
+			}
+		}
+
+		static ImapToken? GetCommonAtom (ReadOnlySpan<byte> text)
+		{
+			switch (text.Length) {
+			case 1: return text[0] == '+' ? Plus : null;
+			case 2: return text.SequenceEqual ("OK"u8) ? Ok : null;
+			case 3:
+				if (text.SequenceEqual ("UID"u8))
+					return Uid;
+				if (EqualsLowercaseAscii (text, "nil"u8))
+					return NilTokens[(text[0] == 'n' ? 4 : 0) | (text[1] == 'i' ? 2 : 0) | (text[2] == 'l' ? 1 : 0)];
+				return null;
+			case 4: return text.SequenceEqual ("BODY"u8) ? Body : null;
+			case 5:
+				if (text.SequenceEqual ("FETCH"u8))
+					return Fetch;
+				return text.SequenceEqual ("FLAGS"u8) ? Flags : null;
+			case 6: return text.SequenceEqual ("MODSEQ"u8) ? ModSeq : null;
+			case 8: return text.SequenceEqual ("ENVELOPE"u8) ? Envelope : null;
+			case 10:
+				if (text.SequenceEqual ("REFERENCES"u8))
+					return References;
+				if (text.SequenceEqual ("X-GM-MSGID"u8))
+					return XGMMsgId;
+				return text.SequenceEqual ("X-GM-THRID"u8) ? XGMThrId : null;
+			case 11:
+				if (text.SequenceEqual ("RFC822.SIZE"u8))
+					return Rfc822Size;
+				return text.SequenceEqual ("X-GM-LABELS"u8) ? XGMLabels : null;
+			case 12: return text.SequenceEqual ("INTERNALDATE"u8) ? InternalDate : null;
+			case 13:
+				if (text.SequenceEqual ("BODYSTRUCTURE"u8))
+					return BodyStructure;
+				return text.SequenceEqual ("HEADER.FIELDS"u8) ? HeaderFields : null;
+			default: return null;
+			}
+		}
+
+		public static ImapToken Create (ImapTokenType type, ByteArrayBuilder builder)
+		{
+			ImapToken? token = null;
+
+			switch (type) {
+			case ImapTokenType.Flag:
+				token = GetCommonFlag (builder.AsSpan ());
+				break;
+			case ImapTokenType.Atom:
+				token = GetCommonAtom (builder.AsSpan ());
+				break;
+			}
+
+			return token ?? new ImapToken (type, builder.ToString ());
 		}
 
 		public static ImapToken Create (ImapTokenType type, string value)

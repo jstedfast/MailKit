@@ -129,6 +129,43 @@ namespace UnitTests.Net.Imap {
 		}
 
 		[Test]
+		public void TestCommonTokenLookup ()
+		{
+			using var builder = new ByteArrayBuilder (32);
+			ImapToken Lookup (ImapTokenType type, string text)
+			{
+				builder.Clear ();
+				var bytes = Encoding.UTF8.GetBytes (text);
+				builder.Append (bytes, 0, bytes.Length);
+				return ImapToken.Create (type, builder);
+			}
+
+			foreach (var atom in "+ OK FETCH BODY BODYSTRUCTURE ENVELOPE FLAGS HEADER.FIELDS INTERNALDATE MODSEQ REFERENCES RFC822.SIZE UID X-GM-LABELS X-GM-MSGID X-GM-THRID".Split (' ')) {
+				var token = Lookup (ImapTokenType.Atom, atom);
+				Assert.That (token.Type, Is.EqualTo (ImapTokenType.Atom));
+				Assert.That (token.Value, Is.EqualTo (atom));
+				Assert.That (Lookup (ImapTokenType.Atom, atom), Is.SameAs (token));
+			}
+
+			foreach (var flag in @"\Answered \Deleted \Draft \Flagged \Recent \Seen \*".Split (' ')) {
+				var token = Lookup (ImapTokenType.Flag, flag.ToLowerInvariant ());
+				Assert.That (token.Value, Is.EqualTo (flag));
+				Assert.That (Lookup (ImapTokenType.Flag, flag.ToUpperInvariant ()), Is.SameAs (token));
+			}
+
+			foreach (var nil in "NIL NIl NiL Nil nIL nIl niL nil".Split (' ')) {
+				var token = Lookup (ImapTokenType.Atom, nil);
+				Assert.That (token.Type, Is.EqualTo (ImapTokenType.Nil));
+				Assert.That (token.Value, Is.EqualTo (nil));
+				Assert.That (Lookup (ImapTokenType.Atom, nil), Is.SameAs (token));
+			}
+
+			Assert.That (Lookup (ImapTokenType.Atom, "Fetch").Value, Is.EqualTo ("Fetch"));
+			Assert.That (Lookup (ImapTokenType.Flag, @"\Defer").Value, Is.EqualTo (@"\Defer"));
+			Assert.That (Lookup (ImapTokenType.QString, "nil").Type, Is.EqualTo (ImapTokenType.QString));
+		}
+
+		[Test]
 		public void TestParseNumber ()
 		{
 			using (var builder = new ByteArrayBuilder (64)) {
