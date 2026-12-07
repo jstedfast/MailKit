@@ -147,19 +147,19 @@ namespace MailKit.Net.Smtp
 			return SendCommandInternalAsync (command, commandText, cancellationToken);
 		}
 
-		async Task EhloAsync (bool connecting, CancellationToken cancellationToken)
+		async Task EhloAsync (EhloState state, CancellationToken cancellationToken)
 		{
-			var response = await SendEhloAsync (connecting, SmtpCommand.Ehlo, cancellationToken).ConfigureAwait (false);
+			ResetCapabilities ();
 
-			if (response.StatusCode != SmtpStatusCode.Ok) {
-				// Try sending HELO instead...
-				response = await SendEhloAsync (connecting, SmtpCommand.Helo, cancellationToken).ConfigureAwait (false);
+			var response = await SendEhloAsync (state != EhloState.Auth, SmtpCommand.Ehlo, cancellationToken).ConfigureAwait (false);
 
-				if (response.StatusCode != SmtpStatusCode.Ok)
-					throw new SmtpCommandException (SmtpErrorCode.UnexpectedStatusCode, SmtpCommand.Helo, response);
-			} else {
-				UpdateCapabilities (response);
-			}
+			if (ProcessEhloResponse (state, response))
+				return;
+
+			response = await SendEhloAsync (true, SmtpCommand.Helo, cancellationToken).ConfigureAwait (false);
+
+			if (response.StatusCode != SmtpStatusCode.Ok)
+				throw new SmtpCommandException (SmtpErrorCode.UnexpectedStatusCode, SmtpCommand.Helo, response);
 		}
 
 		/// <summary>
@@ -252,7 +252,7 @@ namespace MailKit.Net.Smtp
 
 				if (response.StatusCode == SmtpStatusCode.AuthenticationSuccessful) {
 					if (mechanism.NegotiatedSecurityLayer)
-						await EhloAsync (false, cancellationToken).ConfigureAwait (false);
+						await EhloAsync (EhloState.Auth, cancellationToken).ConfigureAwait (false);
 					authenticated = true;
 					OnAuthenticated (response.ResponseText);
 					return;
@@ -392,7 +392,7 @@ namespace MailKit.Net.Smtp
 
 					if (response.StatusCode == SmtpStatusCode.AuthenticationSuccessful) {
 						if (sasl.NegotiatedSecurityLayer)
-							await EhloAsync (false, cancellationToken).ConfigureAwait (false);
+							await EhloAsync (EhloState.Auth, cancellationToken).ConfigureAwait (false);
 						authenticated = true;
 						OnAuthenticated (response.ResponseText);
 						return;
@@ -450,7 +450,7 @@ namespace MailKit.Net.Smtp
 					throw new SmtpCommandException (SmtpErrorCode.UnexpectedStatusCode, SmtpCommand.Connect, response);
 
 				// Send EHLO and get a list of supported extensions
-				await EhloAsync (true, cancellationToken).ConfigureAwait (false);
+				await EhloAsync (EhloState.Connecting, cancellationToken).ConfigureAwait (false);
 
 				if (options == SecureSocketOptions.StartTls && !capabilities.Contains (SmtpCapability.StartTLS))
 					throw new NotSupportedException ("The SMTP server does not support the STARTTLS extension.");
@@ -472,7 +472,7 @@ namespace MailKit.Net.Smtp
 					secure = true;
 
 					// Send EHLO again and get the new list of supported extensions
-					await EhloAsync (true, cancellationToken).ConfigureAwait (false);
+					await EhloAsync (EhloState.StartTls, cancellationToken).ConfigureAwait (false);
 				}
 
 				connected = true;

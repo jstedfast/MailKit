@@ -37,6 +37,27 @@ namespace UnitTests.Net.Imap {
 	[TestFixture]
 	public class ImapEngineTests
 	{
+		[Test]
+		public async Task TestStartTlsInvalidatesGreetingCapabilities ([Values (false, true)] bool doAsync)
+		{
+			using var input = new MemoryStream (Encoding.ASCII.GetBytes ("* OK [CAPABILITY IMAP4rev1 STARTTLS AUTH=PLAIN] Dovecot ready.\r\n"));
+			using var tokenizer = new ImapStream (input, new NullProtocolLogger ());
+			using var engine = new ImapEngine (null);
+
+			if (doAsync)
+				await engine.ConnectAsync (tokenizer, CancellationToken.None);
+			else
+				engine.Connect (tokenizer, CancellationToken.None);
+
+			Assert.That (engine.AuthenticationMechanisms, Does.Contain ("PLAIN"));
+			int capabilitiesVersion = engine.CapabilitiesVersion;
+			engine.OnStartTls ();
+			Assert.That (engine.QuirksMode, Is.EqualTo (ImapQuirksMode.Dovecot));
+			Assert.That (engine.AuthenticationMechanisms, Is.Empty);
+			Assert.That (engine.ProtocolVersion, Is.EqualTo (ImapProtocolVersion.Unknown));
+			Assert.That (engine.CapabilitiesVersion, Is.EqualTo (capabilitiesVersion));
+		}
+
 		static MemoryStream CreateParserStream ()
 		{
 			var data = Encoding.ASCII.GetBytes ("Subject: Storage test\r\nContent-Type: text/plain\r\n\r\nHello world!\r\n");

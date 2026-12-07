@@ -1449,12 +1449,13 @@ namespace MailKit.Net.Imap {
 							throw SslHandshakeException.Create (ref sslValidationInfo, ex, true, "IMAP", host, port, 993, 143);
 						}
 
-						engine.IsSecure = true;
+						// Note: Even if there was an untagged CAPABILITIES response issued as part of the STARTTLS response,
+						// we reset our CAPABILITIES and send a new CAPABILITY command because that untagged CAPABILITIES
+						// response came *before* the TLS encryption was negotiated.
+						engine.OnStartTls ();
 
-						// Query the CAPABILITIES again if the server did not include an
-						// untagged CAPABILITIES response to the STARTTLS command.
-						if (engine.CapabilitiesVersion == 1)
-							engine.QueryCapabilities (cancellationToken);
+						if (engine.QueryCapabilities (cancellationToken) != ImapCommandResponse.Ok)
+							throw new ImapProtocolException ("The IMAP server did not provide capabilities after STARTTLS.");
 					} else if (options == SecureSocketOptions.StartTls) {
 						throw ImapCommandException.Create ("STARTTLS", ic);
 					}

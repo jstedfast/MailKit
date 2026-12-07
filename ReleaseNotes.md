@@ -23,6 +23,13 @@
   ([#2040](https://github.com/jstedfast/MailKit/issues/2040)).
 * Subclasses of `MessageSummary` can now set `Fields` to report which summary items they populated.
 
+### TLS upgrades
+
+* After STARTTLS, IMAP and SMTP now require a successful `CAPABILITY` or `EHLO` exchange,
+  respectively, before completing the connection. Authentication uses the capabilities
+  received over TLS. SMTP also requires a successful `EHLO` after authentication negotiates
+  a SASL security layer. If the server rejects it, the client disconnects instead of trying `HELO`.
+
 ### IMAP fixes
 
 * IMAP message summaries now preserve the same `References` IDs as MimeKit's

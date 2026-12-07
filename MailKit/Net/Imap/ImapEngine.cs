@@ -1406,11 +1406,21 @@ namespace MailKit.Net.Imap {
 			return uint.TryParse (token, NumberStyles.None, CultureInfo.InvariantCulture, out value);
 		}
 
+		internal void OnStartTls ()
+		{
+			IsSecure = true;
+			ResetCapabilities ();
+			IMAP4rev2Enabled = false;
+			QResyncEnabled = false;
+			UTF8Enabled = false;
+		}
+
 		void ResetCapabilities ()
 		{
+			bool starttls = Capabilities.Contains (ImapCapability.StartTLS);
+
 			// Clear the extensions except STARTTLS so that this capability stays set after a STARTTLS command.
 			ProtocolVersion = ImapProtocolVersion.Unknown;
-			bool starttls = Capabilities.Contains (ImapCapability.StartTLS);
 			Capabilities.Clear ();
 			if (starttls)
 				Capabilities.Add (ImapCapability.StartTLS);
@@ -1418,7 +1428,6 @@ namespace MailKit.Net.Imap {
 			CompressionAlgorithms.Clear ();
 			ThreadingAlgorithms.Clear ();
 			SupportedContexts.Clear ();
-			CapabilitiesVersion++;
 			AppendLimit = null;
 			Rights.Clear ();
 			I18NLevel = 0;
@@ -1632,6 +1641,7 @@ namespace MailKit.Net.Imap {
 
 		void UpdateCapabilities (ImapTokenType sentinel, CancellationToken cancellationToken)
 		{
+			CapabilitiesVersion++;
 			ResetCapabilities ();
 
 			var token = ReadToken (cancellationToken);
@@ -1659,6 +1669,7 @@ namespace MailKit.Net.Imap {
 
 		async Task UpdateCapabilitiesAsync (ImapTokenType sentinel, CancellationToken cancellationToken)
 		{
+			CapabilitiesVersion++;
 			ResetCapabilities ();
 
 			var token = await ReadTokenAsync (cancellationToken).ConfigureAwait (false);

@@ -1846,6 +1846,52 @@ namespace UnitTests.Net.Smtp {
 			}
 		}
 
+		// Exercise the post-SASL greeting without needing a real SASL security layer.
+		sealed class TestSecurityLayerMechanism : SaslMechanismPlain
+		{
+			public TestSecurityLayerMechanism () : base ("username", "password")
+			{
+			}
+
+			public override bool NegotiatedSecurityLayer => IsAuthenticated;
+		}
+
+		static List<SmtpReplayCommand> CreatePostSaslEhloFailureCommands ()
+		{
+			return new List<SmtpReplayCommand> {
+				new SmtpReplayCommand ("", "comcast-greeting.txt"),
+				new SmtpReplayCommand ("EHLO localhost\r\n", "comcast-ehlo.txt"),
+				new SmtpReplayCommand ("AUTH PLAIN AHVzZXJuYW1lAHBhc3N3b3Jk\r\n", "comcast-auth-plain.txt"),
+				new SmtpReplayCommand ("EHLO localhost\r\n", "ehlo-failed.txt")
+			};
+		}
+
+		[Test]
+		public void TestPostSaslEhloFailure ()
+		{
+			using var client = new SmtpClient { LocalDomain = "localhost" };
+			client.Connect (new SmtpReplayStream (CreatePostSaslEhloFailureCommands (), false), "localhost", 25, SecureSocketOptions.None);
+			var ex = Assert.Throws<SmtpCommandException> (() => client.Authenticate (new TestSecurityLayerMechanism ()));
+			Assert.That (ex.Command, Is.EqualTo (SmtpCommand.Ehlo));
+			Assert.That (client.IsConnected, Is.False);
+			Assert.That (client.IsAuthenticated, Is.False);
+			Assert.That (client.AuthenticationMechanisms, Is.Empty);
+			Assert.That (client.MaxSize, Is.Zero);
+		}
+
+		[Test]
+		public async Task TestPostSaslEhloFailureAsync ()
+		{
+			using var client = new SmtpClient { LocalDomain = "localhost" };
+			await client.ConnectAsync (new SmtpReplayStream (CreatePostSaslEhloFailureCommands (), true), "localhost", 25, SecureSocketOptions.None);
+			var ex = Assert.ThrowsAsync<SmtpCommandException> (() => client.AuthenticateAsync (new TestSecurityLayerMechanism ()));
+			Assert.That (ex.Command, Is.EqualTo (SmtpCommand.Ehlo));
+			Assert.That (client.IsConnected, Is.False);
+			Assert.That (client.IsAuthenticated, Is.False);
+			Assert.That (client.AuthenticationMechanisms, Is.Empty);
+			Assert.That (client.MaxSize, Is.Zero);
+		}
+
 		static List<SmtpReplayCommand> CreateHeloFallbackCommands ()
 		{
 			return new List<SmtpReplayCommand> {

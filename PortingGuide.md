@@ -18,6 +18,10 @@ internal date, not the message's position in the folder or its MIME `Date` heade
 If you want mailbox position instead, change the sort key to `OrderBy.Index` or
 `OrderBy.ReverseIndex`; no extra summary fields are needed.
 
+If your SMTP server negotiates a SASL security layer during `AUTH`, it must accept a new
+`EHLO` over that layer. MailKit now disconnects on rejection instead of falling back to
+`HELO`. Authentication without a negotiated SASL security layer is unchanged.
+
 ## Instructions for AI assistants
 
 When asked to port a project to MailKit 5.0:

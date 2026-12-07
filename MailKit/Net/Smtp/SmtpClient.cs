@@ -881,16 +881,20 @@ namespace MailKit.Net.Smtp {
 			MaxSize = size;
 		}
 
-		void UpdateCapabilities (SmtpResponse response)
+		void ResetCapabilities ()
 		{
 			// Clear the extensions except STARTTLS so that this capability stays set after a STARTTLS command.
-			bool starttls = capabilities.Contains (SmtpCapability.StartTLS);
+			bool starttls = secure && capabilities.Contains (SmtpCapability.StartTLS);
+
 			capabilities.Clear ();
 			if (starttls)
 				capabilities.Add (SmtpCapability.StartTLS);
 			AuthenticationMechanisms.Clear ();
 			MaxSize = 0;
+		}
 
+		void UpdateCapabilities (SmtpResponse response)
+		{
 			string text = response.ResponseText;
 			int index = 0;
 
@@ -975,19 +979,42 @@ namespace MailKit.Net.Smtp {
 			return SendCommandInternal (command, commandText, cancellationToken);
 		}
 
-		void Ehlo (bool connecting, CancellationToken cancellationToken)
+		enum EhloState
 		{
-			var response = SendEhlo (connecting, SmtpCommand.Ehlo, cancellationToken);
+			Connecting,
+			StartTls,
+			Auth
+		}
 
-			if (response.StatusCode != SmtpStatusCode.Ok) {
-				// Try sending HELO instead...
-				response = SendEhlo (connecting, SmtpCommand.Helo, cancellationToken);
-
-				if (response.StatusCode != SmtpStatusCode.Ok)
-					throw new SmtpCommandException (SmtpErrorCode.UnexpectedStatusCode, SmtpCommand.Helo, response);
-			} else {
+		bool ProcessEhloResponse (EhloState state, SmtpResponse response)
+		{
+			if (response.StatusCode == SmtpStatusCode.Ok) {
 				UpdateCapabilities (response);
+				return true;
 			}
+
+			if (state == EhloState.Connecting)
+				return false;
+
+			if (state == EhloState.Auth)
+				Disconnect (uri!.Host, uri.Port, GetSecureSocketOptions (uri), false);
+
+			throw new SmtpCommandException (SmtpErrorCode.UnexpectedStatusCode, SmtpCommand.Ehlo, response);
+		}
+
+		void Ehlo (EhloState state, CancellationToken cancellationToken)
+		{
+			ResetCapabilities ();
+
+			var response = SendEhlo (state != EhloState.Auth, SmtpCommand.Ehlo, cancellationToken);
+
+			if (ProcessEhloResponse (state, response))
+				return;
+
+			response = SendEhlo (true, SmtpCommand.Helo, cancellationToken);
+
+			if (response.StatusCode != SmtpStatusCode.Ok)
+				throw new SmtpCommandException (SmtpErrorCode.UnexpectedStatusCode, SmtpCommand.Helo, response);
 		}
 
 		void ValidateArguments (SaslMechanism mechanism)
@@ -1099,7 +1126,7 @@ namespace MailKit.Net.Smtp {
 
 				if (response.StatusCode == SmtpStatusCode.AuthenticationSuccessful) {
 					if (mechanism.NegotiatedSecurityLayer)
-						Ehlo (false, cancellationToken);
+						Ehlo (EhloState.Auth, cancellationToken);
 					authenticated = true;
 					OnAuthenticated (response.ResponseText);
 					return;
@@ -1256,7 +1283,7 @@ namespace MailKit.Net.Smtp {
 
 					if (response.StatusCode == SmtpStatusCode.AuthenticationSuccessful) {
 						if (sasl.NegotiatedSecurityLayer)
-							Ehlo (false, cancellationToken);
+							Ehlo (EhloState.Auth, cancellationToken);
 						authenticated = true;
 						OnAuthenticated (response.ResponseText);
 						return;
@@ -1365,7 +1392,7 @@ namespace MailKit.Net.Smtp {
 					throw new SmtpCommandException (SmtpErrorCode.UnexpectedStatusCode, SmtpCommand.Connect, response);
 
 				// Send EHLO and get a list of supported extensions
-				Ehlo (true, cancellationToken);
+				Ehlo (EhloState.Connecting, cancellationToken);
 
 				if (options == SecureSocketOptions.StartTls && !capabilities.Contains (SmtpCapability.StartTLS))
 					throw new NotSupportedException ("The SMTP server does not support the STARTTLS extension.");
@@ -1387,7 +1414,7 @@ namespace MailKit.Net.Smtp {
 					secure = true;
 
 					// Send EHLO again and get the new list of supported extensions
-					Ehlo (true, cancellationToken);
+					Ehlo (EhloState.StartTls, cancellationToken);
 				}
 
 				connected = true;
