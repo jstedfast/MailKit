@@ -1,6 +1,6 @@
 # Release Notes
 
-## MailKit 5.1.0 (unreleased)
+## MailKit 5.1.0 (2026-12-09)
 
 MailKit now depends on `MimeKit.Core` 5.1.0. See the
 [MimeKit release notes](https://github.com/jstedfast/MimeKit/blob/master/ReleaseNotes.md)
