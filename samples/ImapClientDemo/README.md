@@ -10,13 +10,12 @@ server does not support IDLE).
 Install the .NET 10 SDK on Windows. From the repository root:
 
 ```powershell
-git submodule update --init --recursive
 dotnet run --project samples\ImapClientDemo\ImapClientDemo\ImapClientDemo.csproj
 ```
 
 Alternatively, open `ImapClientDemo.sln` in a Visual Studio version supporting
-.NET 10 and the .NET desktop development workload. The project references the
-repository's MailKit and MimeKit sources, not a published NuGet version.
+.NET 10 and the .NET desktop development workload. The project uses the
+MailKit 5.0.0 NuGet package.
 
 Enter the server, port, user name, and either a password/app password or an
 OAuth2 access token. TLS on connect (normally port 993) and mandatory STARTTLS

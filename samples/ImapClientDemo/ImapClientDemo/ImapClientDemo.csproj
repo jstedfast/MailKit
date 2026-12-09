@@ -23,6 +23,6 @@
     <PackageReference Include="Microsoft.Identity.Client" Version="4.92.0" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\..\MailKit\MailKit.csproj" />
+    <PackageReference Include="MailKit" Version="5.1.0" />
   </ItemGroup>
 </Project>

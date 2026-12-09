@@ -2,7 +2,7 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2011/08/nuspec.xsd">
   <metadata minClientVersion="2.12">
     <id>MailKit</id>
-    <version>5.0.0</version>
+    <version>5.1.0</version>
     <title>MailKit</title>
     <authors>Jeffrey Stedfast</authors>
     <owners>Jeffrey Stedfast</owners>
@@ -26,13 +26,13 @@ Features include:
     </description>
     <summary>An Open Source .NET mail-client library for Windows, Mac, Linux, and mobile platforms such as iOS and Android.</summary>
     <releaseNotes>
-MailKit 5.0 is a major release containing a number of breaking changes. See https://github.com/jstedfast/MailKit/blob/master/ReleaseNotes.md for the complete list of changes and https://github.com/jstedfast/MailKit/blob/master/PortingGuide.md for migration notes.
+MailKit 5.1.0 updates MimeKit.Core to 5.1.0 and adds BodyPartIterator for traversing IMAP body structures.
 
-* MailKit now depends on MimeKit.Core instead of MimeKit and no longer depends on BouncyCastle. S/MIME, OpenPGP, DKIM and ARC support requires the MimeKit.Cryptography package and a call to CryptographyModule.Initialize (). MailKitLite has been retired; use MailKit instead.
-* Send () and SendAsync () now return a SendResult (with AcceptedRecipients and RejectedRecipients) instead of a string. Per-message SMTP options such as DSN are now configured via SmtpSendRequest.
-* The ImapCapabilities, SmtpCapabilities and Pop3Capabilities flag enums have been replaced by read-only capability sets keyed by the ImapCapability, SmtpCapability and Pop3Capability enums.
-* Message sizes, folder sizes and quota limits are now 64-bit (long) values.
-* Added ImapIdleSession (via ImapClient.CreateIdleSession ()) to simplify monitoring a folder for changes.
+* Client-side OrderBy.Arrival and OrderBy.ReverseArrival now require MessageSummaryItems.InternalDate. Use OrderBy.Index or OrderBy.ReverseIndex to keep the previous mailbox order.
+* IMAP and SMTP now require a fresh capability exchange after STARTTLS.
+* Improved IMAP parsing and search performance, and reduced the number of stream writes for large IMAP and SMTP transfers.
+
+Full release notes: https://github.com/jstedfast/MailKit/blob/master/ReleaseNotes.md
     </releaseNotes>
     <copyright>.NET Foundation and Contributors</copyright>
     <language>en-US</language>
@@ -57,37 +57,37 @@ MailKit 5.0 is a major release containing a number of breaking changes. See http
         <dependency id="System.Formats.Asn1" version="10.0.0" />
         <dependency id="Microsoft.Bcl.AsyncInterfaces" version="10.0.0" />
         <dependency id="System.Threading.Tasks.Extensions" version="4.6.3" />
-        <dependency id="MimeKit.Core" version="5.0.0" />
+        <dependency id="MimeKit.Core" version="5.1.0" />
       </group>
       <group targetFramework="net47">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
         <dependency id="Microsoft.Bcl.AsyncInterfaces" version="10.0.0" />
         <dependency id="System.Threading.Tasks.Extensions" version="4.6.3" />
-        <dependency id="MimeKit.Core" version="5.0.0" />
+        <dependency id="MimeKit.Core" version="5.1.0" />
       </group>
       <group targetFramework="net48">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
         <dependency id="Microsoft.Bcl.AsyncInterfaces" version="10.0.0" />
         <dependency id="System.Threading.Tasks.Extensions" version="4.6.3" />
-        <dependency id="MimeKit.Core" version="5.0.0" />
+        <dependency id="MimeKit.Core" version="5.1.0" />
       </group>
       <group targetFramework="net8.0">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
-        <dependency id="MimeKit.Core" version="5.0.0" />
+        <dependency id="MimeKit.Core" version="5.1.0" />
       </group>
       <group targetFramework="net10.0">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
-        <dependency id="MimeKit.Core" version="5.0.0" />
+        <dependency id="MimeKit.Core" version="5.1.0" />
       </group>
       <group targetFramework="netstandard2.0">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
         <dependency id="Microsoft.Bcl.AsyncInterfaces" version="10.0.0" />
         <dependency id="System.Threading.Tasks.Extensions" version="4.6.3" />
-        <dependency id="MimeKit.Core" version="5.0.0" />
+        <dependency id="MimeKit.Core" version="5.1.0" />
       </group>
       <group targetFramework="netstandard2.1">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
-        <dependency id="MimeKit.Core" version="5.0.0" />
+        <dependency id="MimeKit.Core" version="5.1.0" />
       </group>
     </dependencies>
   </metadata>

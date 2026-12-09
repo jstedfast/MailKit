@@ -2,6 +2,10 @@
 
 ## MailKit 5.1.0 (unreleased)
 
+MailKit now depends on `MimeKit.Core` 5.1.0. See the
+[MimeKit release notes](https://github.com/jstedfast/MimeKit/blob/master/ReleaseNotes.md)
+for compatibility changes, including stricter parsing of bare mailbox addresses without a domain.
+
 ### Sorting and threading
 
 * **Behavior change:** Client-side `OrderBy.Arrival` and `OrderBy.ReverseArrival` now sort by
@@ -12,7 +16,7 @@
   The default client-side threading order remains mailbox index order. See
   [Updating from 5.0 to 5.1](PortingGuide.md#updating-from-50-to-51).
 * IMAP folders support `OrderBy.Index` and `OrderBy.ReverseIndex` as the primary sort key
-  even when the server does not advertise `SORT`.
+  even when the server does not advertise `SORT`. IMAP does not support index as a secondary sort key.
 * When IMAP search results are reordered by index, each relevancy score stays paired with
   its message UID.
 
@@ -40,6 +44,15 @@
   ([#2038](https://github.com/jstedfast/MailKit/issues/2038)). Values that differ only in their
   high bits are indistinguishable to a message cache. When QRESYNC is enabled, MailKit still
   rejects oversized values; reconnect without enabling QRESYNC to use these mailboxes.
+
+### Performance
+
+* IMAP parses UIDs, message sequence numbers, and search relevancy scores directly from response
+  bytes, avoiding intermediate strings for those numbers.
+* IMAP does less work on large result sets: it converts search results to message indexes in one
+  pass, avoids repeated lookups when fetching summaries, and skips unnecessary searches and sorts
+  when UIDs are already ordered.
+* IMAP and SMTP combine consecutive full blocks into a single stream write when sending large buffers.
 
 ## MailKit 5.0.0 (2026-11-10)
 

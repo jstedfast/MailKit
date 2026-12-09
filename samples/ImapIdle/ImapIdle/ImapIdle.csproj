@@ -8,8 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\..\submodules\MimeKit\MimeKit\MimeKit.csproj" />
-    <ProjectReference Include="..\..\..\MailKit\MailKit.csproj" />
+    <PackageReference Include="MailKit" Version="5.1.0" />
   </ItemGroup>
 
 </Project>
