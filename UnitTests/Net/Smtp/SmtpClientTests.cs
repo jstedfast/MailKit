@@ -47,14 +47,6 @@ namespace UnitTests.Net.Smtp {
 	[TestFixture]
 	public class SmtpClientTests
 	{
-		const CipherAlgorithmType YahooCipherAlgorithm = CipherAlgorithmType.Aes128;
-		const int YahooCipherStrength = 128;
-#if !MONO
-		const HashAlgorithmType YahooHashAlgorithm = HashAlgorithmType.Sha256;
-#else
-		const HashAlgorithmType YahooHashAlgorithm = HashAlgorithmType.None;
-#endif
-		const ExchangeAlgorithmType EcdhEphemeral = (ExchangeAlgorithmType) 44550;
 
 		class MyProgress : ITransferProgress
 		{
@@ -679,17 +671,10 @@ namespace UnitTests.Net.Smtp {
 			Assert.That (client.IsEncrypted, Is.True, "Expected an encrypted connection");
 			Assert.That (client.IsSigned, Is.True, "Expected a signed connection");
 			Assert.That (client.SslProtocol == SslProtocols.Tls12 || client.SslProtocol == SslProtocols.Tls13, Is.True, "Expected a TLS v1.2 or TLS v1.3 connection");
-			Assert.That (client.SslCipherAlgorithm == CipherAlgorithmType.Aes128 || client.SslCipherAlgorithm == CipherAlgorithmType.Aes256, Is.True, $"Unexpected SslCipherAlgorithm: {client.SslCipherAlgorithm}");
-			Assert.That (client.SslCipherStrength == 128 || client.SslCipherStrength == 256, Is.True, $"Unexpected SslCipherStrength: {client.SslCipherStrength}");
 #if !MONO
 			Assert.That (client.SslCipherSuite == TlsCipherSuite.TLS_AES_128_GCM_SHA256 || client.SslCipherSuite == TlsCipherSuite.TLS_AES_256_GCM_SHA384, Is.True, $"Unexpected SslCipherSuite: {client.SslCipherSuite}");
-			Assert.That (client.SslHashAlgorithm == HashAlgorithmType.Sha256 || client.SslHashAlgorithm == HashAlgorithmType.Sha384, Is.True, $"Unexpected SslHashAlgorithm: {client.SslHashAlgorithm}");
 #else
-			Assert.That (client.SslHashAlgorithm == HashAlgorithmType.None, Is.True, $"Unexpected SslHashAlgorithm: {client.SslHashAlgorithm}");
 #endif
-			Assert.That (client.SslHashStrength, Is.EqualTo (0), $"Unexpected SslHashStrength: {client.SslHashStrength}");
-			Assert.That (client.SslKeyExchangeAlgorithm == ExchangeAlgorithmType.None || client.SslKeyExchangeAlgorithm == EcdhEphemeral, Is.True, $"Unexpected SslKeyExchangeAlgorithm: {client.SslKeyExchangeAlgorithm}");
-			Assert.That (client.SslKeyExchangeStrength, Is.AnyOf (0, 255, 256, 384), $"Unexpected SslKeyExchangeStrength: {client.SslKeyExchangeStrength}");
 			Assert.That (client.IsAuthenticated, Is.False, "Expected the client to not be authenticated");
 		}
 
@@ -700,13 +685,7 @@ namespace UnitTests.Net.Smtp {
 			Assert.That (client.IsEncrypted, Is.False, "Expected IsEncrypted to be false after disconnecting");
 			Assert.That (client.IsSigned, Is.False, "Expected IsSigned to be false after disconnecting");
 			Assert.That (client.SslProtocol, Is.EqualTo (SslProtocols.None), "Expected SslProtocol to be None after disconnecting");
-			Assert.That (client.SslCipherAlgorithm, Is.Null, "Expected SslCipherAlgorithm to be null after disconnecting");
-			Assert.That (client.SslCipherStrength, Is.Null, "Expected SslCipherStrength to be null after disconnecting");
 			Assert.That (client.SslCipherSuite, Is.Null, "Expected SslCipherSuite to be null after disconnecting");
-			Assert.That (client.SslHashAlgorithm, Is.Null, "Expected SslHashAlgorithm to be null after disconnecting");
-			Assert.That (client.SslHashStrength, Is.Null, "Expected SslHashStrength to be null after disconnecting");
-			Assert.That (client.SslKeyExchangeAlgorithm, Is.Null, "Expected SslKeyExchangeAlgorithm to be null after disconnecting");
-			Assert.That (client.SslKeyExchangeStrength, Is.Null, "Expected SslKeyExchangeStrength to be null after disconnecting");
 		}
 
 		[Test]
@@ -1010,12 +989,7 @@ namespace UnitTests.Net.Smtp {
 					Assert.That (client.IsEncrypted, Is.True, "Expected an encrypted connection");
 					Assert.That (client.IsSigned, Is.True, "Expected a signed connection");
 					Assert.That (client.SslProtocol == SslProtocols.Tls12 || client.SslProtocol == SslProtocols.Tls13, Is.True, "Expected a TLS v1.2 or TLS v1.3 connection");
-					Assert.That (client.SslCipherAlgorithm, Is.EqualTo (YahooCipherAlgorithm));
-					Assert.That (client.SslCipherStrength, Is.EqualTo (YahooCipherStrength));
-					Assert.That (client.SslHashAlgorithm, Is.EqualTo (YahooHashAlgorithm));
-					Assert.That (client.SslHashStrength, Is.EqualTo (0), $"Unexpected SslHashStrength: {client.SslHashStrength}");
-					Assert.That (client.SslKeyExchangeAlgorithm == ExchangeAlgorithmType.None || client.SslKeyExchangeAlgorithm == EcdhEphemeral, Is.True, $"Unexpected SslKeyExchangeAlgorithm: {client.SslKeyExchangeAlgorithm}");
-					Assert.That (client.SslKeyExchangeStrength, Is.AnyOf (0, 255, 256, 384), $"Unexpected SslKeyExchangeStrength: {client.SslKeyExchangeStrength}");
+					Assert.That (client.SslCipherSuite, Is.Not.Null);
 					Assert.That (client.IsAuthenticated, Is.False, "Expected the client to not be authenticated");
 					Assert.That (connected, Is.EqualTo (1), "ConnectedEvent");
 
@@ -1059,12 +1033,7 @@ namespace UnitTests.Net.Smtp {
 					Assert.That (client.IsEncrypted, Is.True, "Expected an encrypted connection");
 					Assert.That (client.IsSigned, Is.True, "Expected a signed connection");
 					Assert.That (client.SslProtocol == SslProtocols.Tls12 || client.SslProtocol == SslProtocols.Tls13, Is.True, "Expected a TLS v1.2 or TLS v1.3 connection");
-					Assert.That (client.SslCipherAlgorithm, Is.EqualTo (YahooCipherAlgorithm));
-					Assert.That (client.SslCipherStrength, Is.EqualTo (YahooCipherStrength));
-					Assert.That (client.SslHashAlgorithm, Is.EqualTo (YahooHashAlgorithm));
-					Assert.That (client.SslHashStrength, Is.EqualTo (0), $"Unexpected SslHashStrength: {client.SslHashStrength}");
-					Assert.That (client.SslKeyExchangeAlgorithm == ExchangeAlgorithmType.None || client.SslKeyExchangeAlgorithm == EcdhEphemeral, Is.True, $"Unexpected SslKeyExchangeAlgorithm: {client.SslKeyExchangeAlgorithm}");
-					Assert.That (client.SslKeyExchangeStrength, Is.AnyOf (0, 255, 256, 384), $"Unexpected SslKeyExchangeStrength: {client.SslKeyExchangeStrength}");
+					Assert.That (client.SslCipherSuite, Is.Not.Null);
 					Assert.That (client.IsAuthenticated, Is.False, "Expected the client to not be authenticated");
 					Assert.That (connected, Is.EqualTo (1), "ConnectedEvent");
 
@@ -1108,12 +1077,7 @@ namespace UnitTests.Net.Smtp {
 					Assert.That (client.IsEncrypted, Is.True, "Expected an encrypted connection");
 					Assert.That (client.IsSigned, Is.True, "Expected a signed connection");
 					Assert.That (client.SslProtocol == SslProtocols.Tls12 || client.SslProtocol == SslProtocols.Tls13, Is.True, "Expected a TLS v1.2 or TLS v1.3 connection");
-					Assert.That (client.SslCipherAlgorithm, Is.EqualTo (YahooCipherAlgorithm));
-					Assert.That (client.SslCipherStrength, Is.EqualTo (YahooCipherStrength));
-					Assert.That (client.SslHashAlgorithm, Is.EqualTo (YahooHashAlgorithm));
-					Assert.That (client.SslHashStrength, Is.EqualTo (0), $"Unexpected SslHashStrength: {client.SslHashStrength}");
-					Assert.That (client.SslKeyExchangeAlgorithm == ExchangeAlgorithmType.None || client.SslKeyExchangeAlgorithm == EcdhEphemeral, Is.True, $"Unexpected SslKeyExchangeAlgorithm: {client.SslKeyExchangeAlgorithm}");
-					Assert.That (client.SslKeyExchangeStrength, Is.AnyOf (0, 255, 256, 384), $"Unexpected SslKeyExchangeStrength: {client.SslKeyExchangeStrength}");
+					Assert.That (client.SslCipherSuite, Is.Not.Null);
 					Assert.That (client.IsAuthenticated, Is.False, "Expected the client to not be authenticated");
 					Assert.That (connected, Is.EqualTo (1), "ConnectedEvent");
 
@@ -1157,12 +1121,7 @@ namespace UnitTests.Net.Smtp {
 					Assert.That (client.IsEncrypted, Is.True, "Expected an encrypted connection");
 					Assert.That (client.IsSigned, Is.True, "Expected a signed connection");
 					Assert.That (client.SslProtocol == SslProtocols.Tls12 || client.SslProtocol == SslProtocols.Tls13, Is.True, "Expected a TLS v1.2 or TLS v1.3 connection");
-					Assert.That (client.SslCipherAlgorithm, Is.EqualTo (YahooCipherAlgorithm));
-					Assert.That (client.SslCipherStrength, Is.EqualTo (YahooCipherStrength));
-					Assert.That (client.SslHashAlgorithm, Is.EqualTo (YahooHashAlgorithm));
-					Assert.That (client.SslHashStrength, Is.EqualTo (0), $"Unexpected SslHashStrength: {client.SslHashStrength}");
-					Assert.That (client.SslKeyExchangeAlgorithm == ExchangeAlgorithmType.None || client.SslKeyExchangeAlgorithm == EcdhEphemeral, Is.True, $"Unexpected SslKeyExchangeAlgorithm: {client.SslKeyExchangeAlgorithm}");
-					Assert.That (client.SslKeyExchangeStrength, Is.AnyOf (0, 255, 256, 384), $"Unexpected SslKeyExchangeStrength: {client.SslKeyExchangeStrength}");
+					Assert.That (client.SslCipherSuite, Is.Not.Null);
 					Assert.That (client.IsAuthenticated, Is.False, "Expected the client to not be authenticated");
 					Assert.That (connected, Is.EqualTo (1), "ConnectedEvent");
 

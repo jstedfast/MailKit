@@ -16,19 +16,20 @@ Write-Output ""
 # Get the OutputPath
 $targetFramework = $project.SelectSingleNode("/Project/PropertyGroup/TargetFramework")
 $OutputDir = Join-Path "UnitTests" "bin" $Configuration $targetFramework.InnerText
-$UnitTestsAssembly = Join-Path $OutputDir "UnitTests.dll"
-
+$coverageArgs = @()
 if ($GenerateCodeCoverage -eq 'true') {
-    Write-Output "Instrumenting code..."
-
-    # Note: MailKit must be re-signed with its strong-name key after instrumentation or else MimeKit's
-    # InternalsVisibleTo ("MailKit, PublicKey=...") will no longer match, causing MethodAccessExceptions.
-    $StrongNameKey = Join-Path "MailKit" "mailkit.snk"
-
-    & dotnet AltCover -i="$OutputDir" --inplace --strongNameKey="$StrongNameKey" -s="System.*" -s="Microsoft.*" -s="Newtonsoft.*" -s="BouncyCastle.*" -s="MimeKit" -s="NUnit*" -s="AltCover.*" -s="testhost" -s="UnitTests"
-    # & dotnet AltCover Runner --recorderDirectory=$OutputDir --executable=$NUnitConsoleRunner --summary=O -- --domain:single $UnitTestsAssembly
+    $report = Join-Path (Get-Location) 'coverage.xml'
+    $key = (Resolve-Path 'MailKit/mailkit.snk').Path
+    $coverageArgs = @(
+        '-p:AltCover=true'
+        "-p:AltCoverReport=$report"
+        "-p:AltCoverStrongNameKey=$key"
+        '-p:AltCoverAssemblyFilter=System.*|Microsoft.*|Newtonsoft.*|BouncyCastle.*|MimeKit|NUnit*|AltCover.*|testhost|UnitTests'
+    )
 }
 
 Write-Output "Running the UnitTests"
 
-& dotnet nunit $UnitTestsAssembly
+$resultDir = (Resolve-Path $OutputDir).Path
+dotnet test UnitTests\UnitTests.csproj --configuration $Configuration --no-build @coverageArgs -- "NUnit.TestOutputXml=$resultDir"
+exit $LASTEXITCODE
