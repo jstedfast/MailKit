@@ -20,6 +20,6 @@
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.12" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.3" Condition=" !$(TargetFramework.StartsWith('net4')) " />
     <PackageReference Include="SQLitePCLRaw.bundle_winsqlite3" Version="2.1.11" Condition=" $(TargetFramework.StartsWith('net4')) " />
-    <PackageReference Include="System.Text.Json" Version="10.0.12" />
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
   </ItemGroup>
 </Project>
