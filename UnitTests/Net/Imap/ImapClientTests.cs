@@ -104,14 +104,6 @@ namespace UnitTests.Net.Imap {
 		static readonly ImapCapability[] AclAuthenticatedCapabilities = GMailAuthenticatedCapabilities.Concat (new [] { ImapCapability.Acl }).ToArray ();
 		static readonly ImapCapability[] MetadataInitialCapabilities = GMailInitialCapabilities.Concat (new [] { ImapCapability.Metadata }).ToArray ();
 		static readonly ImapCapability[] MetadataAuthenticatedCapabilities = GMailAuthenticatedCapabilities.Concat (new [] { ImapCapability.Metadata }).ToArray ();
-		const CipherAlgorithmType GmxDeCipherAlgorithm = CipherAlgorithmType.Aes256;
-		const int GmxDeCipherStrength = 256;
-#if !MONO
-		const HashAlgorithmType GmxDeHashAlgorithm = HashAlgorithmType.Sha384;
-#else
-		const HashAlgorithmType GmxDeHashAlgorithm = HashAlgorithmType.None;
-#endif
-		const ExchangeAlgorithmType EcdhEphemeral = (ExchangeAlgorithmType) 44550;
 
 		static FolderAttributes GetSpecialFolderAttribute (SpecialFolder special)
 		{
@@ -726,18 +718,12 @@ namespace UnitTests.Net.Imap {
 			Assert.That (client.IsEncrypted, Is.True, "Expected an encrypted connection");
 			Assert.That (client.IsSigned, Is.True, "Expected a signed connection");
 			Assert.That (client.SslProtocol == SslProtocols.Tls12 || client.SslProtocol == SslProtocols.Tls13, Is.True, "Expected a TLS v1.2 or TLS v1.3 connection");
-			Assert.That (client.SslCipherAlgorithm == CipherAlgorithmType.Aes128 || client.SslCipherAlgorithm == CipherAlgorithmType.Aes256, Is.True, $"Unexpected SslCipherAlgorithm: {client.SslCipherAlgorithm}");
-			Assert.That (client.SslCipherStrength == 128 || client.SslCipherStrength == 256, Is.True, $"Unexpected SslCipherStrength: {client.SslCipherStrength}");
 #if !MONO
 			Assert.That (client.SslCipherSuite == TlsCipherSuite.TLS_AES_128_GCM_SHA256 || client.SslCipherSuite == TlsCipherSuite.TLS_AES_256_GCM_SHA384, Is.True, $"Unexpected SslCipherSuite: {client.SslCipherSuite}");
-			Assert.That (client.SslHashAlgorithm == HashAlgorithmType.Sha256 || client.SslHashAlgorithm == HashAlgorithmType.Sha384, Is.True, $"Unexpected SslHashAlgorithm: {client.SslHashAlgorithm}");
 #else
-			Assert.That (client.SslHashAlgorithm == HashAlgorithmType.None, Is.True, $"Unexpected SslHashAlgorithm: {client.SslHashAlgorithm}");
+			Assert.That (client.SslCipherSuite, Is.Not.Null);
 #endif
 
-			Assert.That (client.SslHashStrength, Is.EqualTo (0), $"Unexpected SslHashStrength: {client.SslHashStrength}");
-			Assert.That (client.SslKeyExchangeAlgorithm == ExchangeAlgorithmType.None || client.SslKeyExchangeAlgorithm == EcdhEphemeral, Is.True, $"Unexpected SslKeyExchangeAlgorithm: {client.SslKeyExchangeAlgorithm}");
-			Assert.That (client.SslKeyExchangeStrength, Is.AnyOf (0, 255, 256, 384), $"Unexpected SslKeyExchangeStrength: {client.SslKeyExchangeStrength}");
 			Assert.That (client.IsAuthenticated, Is.False, "Expected the client to not be authenticated");
 		}
 
@@ -748,13 +734,7 @@ namespace UnitTests.Net.Imap {
 			Assert.That (client.IsEncrypted, Is.False, "Expected IsEncrypted to be false after disconnecting");
 			Assert.That (client.IsSigned, Is.False, "Expected IsSigned to be false after disconnecting");
 			Assert.That (client.SslProtocol, Is.EqualTo (SslProtocols.None), "Expected SslProtocol to be None after disconnecting");
-			Assert.That (client.SslCipherAlgorithm, Is.Null, "Expected SslCipherAlgorithm to be null after disconnecting");
-			Assert.That (client.SslCipherStrength, Is.Null, "Expected SslCipherStrength to be null after disconnecting");
 			Assert.That (client.SslCipherSuite, Is.Null, "Expected SslCipherSuite to be null after disconnecting");
-			Assert.That (client.SslHashAlgorithm, Is.Null, "Expected SslHashAlgorithm to be null after disconnecting");
-			Assert.That (client.SslHashStrength, Is.Null, "Expected SslHashStrength to be null after disconnecting");
-			Assert.That (client.SslKeyExchangeAlgorithm, Is.Null, "Expected SslKeyExchangeAlgorithm to be null after disconnecting");
-			Assert.That (client.SslKeyExchangeStrength, Is.Null, "Expected SslKeyExchangeStrength to be null after disconnecting");
 		}
 
 		[Test]
@@ -1059,12 +1039,7 @@ namespace UnitTests.Net.Imap {
 					Assert.That (client.IsEncrypted, Is.True, "Expected an encrypted connection");
 					Assert.That (client.IsSigned, Is.True, "Expected a signed connection");
 					Assert.That (client.SslProtocol == SslProtocols.Tls12 || client.SslProtocol == SslProtocols.Tls13, Is.True, "Expected a TLS v1.2 or TLS v1.3 connection");
-					Assert.That (client.SslCipherAlgorithm, Is.EqualTo (GmxDeCipherAlgorithm));
-					Assert.That (client.SslCipherStrength, Is.EqualTo (GmxDeCipherStrength));
-					Assert.That (client.SslHashAlgorithm, Is.EqualTo (GmxDeHashAlgorithm));
-					Assert.That (client.SslHashStrength, Is.EqualTo (0), $"Unexpected SslHashStrength: {client.SslHashStrength}");
-					Assert.That (client.SslKeyExchangeAlgorithm == ExchangeAlgorithmType.None || client.SslKeyExchangeAlgorithm == EcdhEphemeral, Is.True, $"Unexpected SslKeyExchangeAlgorithm: {client.SslKeyExchangeAlgorithm}");
-					Assert.That (client.SslKeyExchangeStrength, Is.AnyOf (0, 255, 256, 384), $"Unexpected SslKeyExchangeStrength: {client.SslKeyExchangeStrength}");
+					Assert.That (client.SslCipherSuite, Is.Not.Null);
 					Assert.That (client.IsAuthenticated, Is.False, "Expected the client to not be authenticated");
 					Assert.That (connected, Is.EqualTo (1), "ConnectedEvent");
 
@@ -1108,12 +1083,7 @@ namespace UnitTests.Net.Imap {
 					Assert.That (client.IsEncrypted, Is.True, "Expected an encrypted connection");
 					Assert.That (client.IsSigned, Is.True, "Expected a signed connection");
 					Assert.That (client.SslProtocol == SslProtocols.Tls12 || client.SslProtocol == SslProtocols.Tls13, Is.True, "Expected a TLS v1.2 or TLS v1.3 connection");
-					Assert.That (client.SslCipherAlgorithm, Is.EqualTo (GmxDeCipherAlgorithm));
-					Assert.That (client.SslCipherStrength, Is.EqualTo (GmxDeCipherStrength));
-					Assert.That (client.SslHashAlgorithm, Is.EqualTo (GmxDeHashAlgorithm));
-					Assert.That (client.SslHashStrength, Is.EqualTo (0), $"Unexpected SslHashStrength: {client.SslHashStrength}");
-					Assert.That (client.SslKeyExchangeAlgorithm == ExchangeAlgorithmType.None || client.SslKeyExchangeAlgorithm == EcdhEphemeral, Is.True, $"Unexpected SslKeyExchangeAlgorithm: {client.SslKeyExchangeAlgorithm}");
-					Assert.That (client.SslKeyExchangeStrength, Is.AnyOf (0, 255, 256, 384), $"Unexpected SslKeyExchangeStrength: {client.SslKeyExchangeStrength}");
+					Assert.That (client.SslCipherSuite, Is.Not.Null);
 					Assert.That (client.IsAuthenticated, Is.False, "Expected the client to not be authenticated");
 					Assert.That (connected, Is.EqualTo (1), "ConnectedEvent");
 
@@ -1157,12 +1127,7 @@ namespace UnitTests.Net.Imap {
 					Assert.That (client.IsEncrypted, Is.True, "Expected an encrypted connection");
 					Assert.That (client.IsSigned, Is.True, "Expected a signed connection");
 					Assert.That (client.SslProtocol == SslProtocols.Tls12 || client.SslProtocol == SslProtocols.Tls13, Is.True, "Expected a TLS v1.2 or TLS v1.3 connection");
-					Assert.That (client.SslCipherAlgorithm, Is.EqualTo (GmxDeCipherAlgorithm));
-					Assert.That (client.SslCipherStrength, Is.EqualTo (GmxDeCipherStrength));
-					Assert.That (client.SslHashAlgorithm, Is.EqualTo (GmxDeHashAlgorithm));
-					Assert.That (client.SslHashStrength, Is.EqualTo (0), $"Unexpected SslHashStrength: {client.SslHashStrength}");
-					Assert.That (client.SslKeyExchangeAlgorithm == ExchangeAlgorithmType.None || client.SslKeyExchangeAlgorithm == EcdhEphemeral, Is.True, $"Unexpected SslKeyExchangeAlgorithm: {client.SslKeyExchangeAlgorithm}");
-					Assert.That (client.SslKeyExchangeStrength, Is.AnyOf (0, 255, 256, 384), $"Unexpected SslKeyExchangeStrength: {client.SslKeyExchangeStrength}");
+					Assert.That (client.SslCipherSuite, Is.Not.Null);
 					Assert.That (client.IsAuthenticated, Is.False, "Expected the client to not be authenticated");
 					Assert.That (connected, Is.EqualTo (1), "ConnectedEvent");
 
@@ -1206,12 +1171,7 @@ namespace UnitTests.Net.Imap {
 					Assert.That (client.IsEncrypted, Is.True, "Expected an encrypted connection");
 					Assert.That (client.IsSigned, Is.True, "Expected a signed connection");
 					Assert.That (client.SslProtocol == SslProtocols.Tls12 || client.SslProtocol == SslProtocols.Tls13, Is.True, "Expected a TLS v1.2 or TLS v1.3 connection");
-					Assert.That (client.SslCipherAlgorithm, Is.EqualTo (GmxDeCipherAlgorithm));
-					Assert.That (client.SslCipherStrength, Is.EqualTo (GmxDeCipherStrength));
-					Assert.That (client.SslHashAlgorithm, Is.EqualTo (GmxDeHashAlgorithm));
-					Assert.That (client.SslHashStrength, Is.EqualTo (0), $"Unexpected SslHashStrength: {client.SslHashStrength}");
-					Assert.That (client.SslKeyExchangeAlgorithm == ExchangeAlgorithmType.None || client.SslKeyExchangeAlgorithm == EcdhEphemeral, Is.True, $"Unexpected SslKeyExchangeAlgorithm: {client.SslKeyExchangeAlgorithm}");
-					Assert.That (client.SslKeyExchangeStrength, Is.AnyOf (0, 255, 256, 384), $"Unexpected SslKeyExchangeStrength: {client.SslKeyExchangeStrength}");
+					Assert.That (client.SslCipherSuite, Is.Not.Null);
 					Assert.That (client.IsAuthenticated, Is.False, "Expected the client to not be authenticated");
 					Assert.That (connected, Is.EqualTo (1), "ConnectedEvent");
 

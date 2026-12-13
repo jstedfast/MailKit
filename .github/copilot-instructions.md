@@ -26,10 +26,9 @@ Run the full test suite the way CI does:
 ./scripts/test.ps1 -Configuration Debug -GenerateCodeCoverage false
 ```
 
-`scripts/test.ps1` runs `dotnet nunit UnitTests/bin/<Config>/net8.0/UnitTests.dll`. With
-`-GenerateCodeCoverage true`, it instruments the assemblies *in place* with AltCover and re-signs them
-with `MailKit/mailkit.snk`. This matters because MimeKit's `InternalsVisibleTo ("MailKit, PublicKey=...")`
-requires the signature. Rebuild before running without coverage if you previously ran with it.
+`scripts/test.ps1` uses `dotnet test --no-build` with the NUnit adapter and writes `UnitTests.xml`
+next to the test assembly. With `-GenerateCodeCoverage true`, AltCover collects coverage during
+the VSTest run and re-signs instrumented assemblies with `MailKit/mailkit.snk`.
 
 Run a single test or fixture (fastest inner loop; builds as a side effect):
 
@@ -38,7 +37,7 @@ dotnet test UnitTests\UnitTests.csproj --filter "FullyQualifiedName~ImapFolderFl
 dotnet test UnitTests\UnitTests.csproj --filter "FullyQualifiedName~UnitTests.Net.Smtp.SmtpClientTests"
 
 # or, against an already-built test assembly (no rebuild):
-dotnet nunit UnitTests\bin\Debug\net8.0\UnitTests.dll --where "class =~ /SmtpClientTests/" --noresult
+dotnet test UnitTests\UnitTests.csproj --no-build --filter "FullyQualifiedName~SmtpClientTests"
 ```
 
 Before finishing a library change, build every target framework in Release. This catches
@@ -63,7 +62,7 @@ in the `.csproj` files are deliberate, so do not "fix" a suppressed diagnostic b
 |---|---|
 | `MailKit/` | The library (`MailKit` assembly/package). Depends on `MimeKit.Core`, not on BouncyCastle. |
 | `submodules/MimeKit/` | MimeKit source; `MailKit.sln` builds `MimeKit/MimeKit.csproj` (`MimeKit.Core`) from here. |
-| `UnitTests/` | NUnit 4, `net8.0` only. |
+| `UnitTests/` | NUnit 4, `net10.0` only. |
 | `AotCompatibility/` | Native-AOT publish probe used by `scripts/test-aot-compatibility.ps1`. |
 | `Documentation/` | Sandcastle docs project. `Documentation/Examples/*.cs` are *not compiled* but are pulled into XML docs via `<code source="Examples\Foo.cs" region="..."/>`. |
 | `nuget/MailKit.nuspec` | Package definition (the package is built with `nuget pack`, not `dotnet pack`). |
