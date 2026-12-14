@@ -29,6 +29,7 @@ using System.IO;
 using System.Net;
 using System.Text;
 using System.Threading;
+using System.Net.Sockets;
 using System.Globalization;
 using System.Threading.Tasks;
 
@@ -94,6 +95,9 @@ namespace MailKit.Net.Proxy
 		internal static byte[] GetConnectCommand (string host, int port, NetworkCredential? proxyCredentials)
 		{
 			var builder = new StringBuilder ();
+
+			if (IPAddress.TryParse (host, out var ip) && ip.AddressFamily == AddressFamily.InterNetworkV6)
+				host = "[" + ip + "]";
 
 			builder.AppendFormat (CultureInfo.InvariantCulture, "CONNECT {0}:{1} HTTP/1.1\r\n", host, port);
 			builder.AppendFormat (CultureInfo.InvariantCulture, "Host: {0}:{1}\r\n", host, port);
