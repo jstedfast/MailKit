@@ -3,7 +3,7 @@
   "isRoot": true,
   "tools": {
     "altcover.global": {
-      "version": "9.0.189",
+      "version": "9.1.2",
       "commands": [
         "altcover"
       ],
