@@ -373,7 +373,7 @@ namespace MailKit.Net.Proxy {
 				do {
 					int nread = ssl.Read (buffer, 0, 1);
 
-					if (HttpProxyClient.TryConsumeHeaders (builder, buffer[0], ref newline))
+					if (nread < 1 || HttpProxyClient.TryConsumeHeaders (builder, buffer[0], ref newline))
 						break;
 				} while (true);
 
