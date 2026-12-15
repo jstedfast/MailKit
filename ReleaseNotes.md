@@ -1,5 +1,12 @@
 # Release Notes
 
+## Unreleased
+
+### Security
+
+* SCRAM authentication rejects server iteration counts above 1,000,000 with a
+  `SaslException` (`InvalidChallenge`) before deriving the salted password.
+
 ## MailKit 5.1.0 (2026-12-09)
 
 MailKit now depends on `MimeKit.Core` 5.1.0. See the

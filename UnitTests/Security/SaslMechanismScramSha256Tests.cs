@@ -119,6 +119,65 @@ namespace UnitTests.Security {
 			Assert.Fail ("SaslException expected.");
 		}
 
+		static string CreateIterationCountChallenge (string iterations)
+		{
+			return Convert.ToBase64String (Encoding.UTF8.GetBytes ("r=client-server,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=" + iterations));
+		}
+
+		[Test]
+		public void TestMaximumIterationCount ()
+		{
+			var sasl = new SaslMechanismScramSha256 ("user", "pencil") { cnonce = "client" };
+
+			sasl.Challenge (null);
+
+			var response = sasl.Challenge (CreateIterationCountChallenge ("1000000"));
+
+			Assert.That (response, Is.Not.Empty);
+			Assert.That (sasl.IsAuthenticated, Is.False);
+		}
+
+		[Test]
+		public async Task TestMaximumIterationCountAsync ()
+		{
+			var sasl = new SaslMechanismScramSha256 ("user", "pencil") { cnonce = "client" };
+
+			await sasl.ChallengeAsync (null);
+
+			var response = await sasl.ChallengeAsync (CreateIterationCountChallenge ("1000000"));
+
+			Assert.That (response, Is.Not.Empty);
+			Assert.That (sasl.IsAuthenticated, Is.False);
+		}
+
+		[TestCase ("1000001")]
+		[TestCase ("2147483647")]
+		public void TestExcessiveIterationCount (string iterations)
+		{
+			var sasl = new SaslMechanismScramSha256 ("user", "pencil") { cnonce = "client" };
+
+			sasl.Challenge (null);
+
+			var exception = Assert.Throws<SaslException> (() => sasl.Challenge (CreateIterationCountChallenge (iterations)));
+
+			Assert.That (exception.ErrorCode, Is.EqualTo (SaslErrorCode.InvalidChallenge));
+			Assert.That (sasl.IsAuthenticated, Is.False);
+		}
+
+		[TestCase ("1000001")]
+		[TestCase ("2147483647")]
+		public async Task TestExcessiveIterationCountAsync (string iterations)
+		{
+			var sasl = new SaslMechanismScramSha256 ("user", "pencil") { cnonce = "client" };
+
+			await sasl.ChallengeAsync (null);
+
+			var exception = Assert.ThrowsAsync<SaslException> (async () => await sasl.ChallengeAsync (CreateIterationCountChallenge (iterations)));
+
+			Assert.That (exception.ErrorCode, Is.EqualTo (SaslErrorCode.InvalidChallenge));
+			Assert.That (sasl.IsAuthenticated, Is.False);
+		}
+
 		[Test]
 		public void TestSaslExceptions ()
 		{

@@ -48,6 +48,8 @@ namespace MailKit.Security {
 			Validate
 		}
 
+		const int MaxIterationCount = 1000000;
+
 		ChannelBindingKind channelBindingKind;
 		bool negotiatedChannelBinding;
 		byte[]? channelBindingToken;
@@ -223,7 +225,7 @@ namespace MailKit.Security {
 		// Hi() is, essentially, PBKDF2 [RFC2898] with HMAC() as the
 		// pseudorandom function (PRF) and with dkLen == output length of
 		// HMAC() == output length of H().
-		byte[] Hi (byte[] str, byte[] salt, int count)
+		byte[] Hi (byte[] str, byte[] salt, int count, CancellationToken cancellationToken)
 		{
 			using (var hmac = CreateHMAC (str)) {
 				var salt1 = new byte[salt.Length + 4];
@@ -235,6 +237,8 @@ namespace MailKit.Security {
 				hi = u1 = hmac.ComputeHash (salt1);
 
 				for (int i = 1; i < count; i++) {
+					cancellationToken.ThrowIfCancellationRequested ();
+
 					var u2 = hmac.ComputeHash (u1);
 					Xor (hi, u2);
 					u1 = u2;
@@ -353,11 +357,11 @@ namespace MailKit.Security {
 				if (!nonce.StartsWith (cnonce!, StringComparison.Ordinal))
 					throw new SaslException (MechanismName, SaslErrorCode.InvalidChallenge, "Challenge contained an invalid nonce.");
 
-				if (!int.TryParse (iterations, NumberStyles.None, CultureInfo.InvariantCulture, out count) || count < 1)
+				if (!int.TryParse (iterations, NumberStyles.None, CultureInfo.InvariantCulture, out count) || count < 1 || count > MaxIterationCount)
 					throw new SaslException (MechanismName, SaslErrorCode.InvalidChallenge, "Challenge contained an invalid iteration count.");
 
 				var password = Encoding.UTF8.GetBytes (SaslPrep (Credentials.Password));
-				salted = Hi (password, Convert.FromBase64String (salt), count);
+				salted = Hi (password, Convert.FromBase64String (salt), count, cancellationToken);
 				Array.Clear (password, 0, password.Length);
 
 				input = GetChannelBindingInput (channelBindingKind, AuthorizationId);
