@@ -4,6 +4,8 @@
 
 ### Security
 
+* HTTPS proxy connections now validate the TLS certificate against the proxy hostname,
+  not the tunnel destination. The `CONNECT` request still names the destination.
 * SCRAM authentication rejects server iteration counts above 1,000,000 with a
   `SaslException` (`InvalidChallenge`) before deriving the salted password.
 
