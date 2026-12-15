@@ -101,11 +101,13 @@ namespace MailKit.Net.Proxy
 
 			builder.AppendFormat (CultureInfo.InvariantCulture, "CONNECT {0}:{1} HTTP/1.1\r\n", host, port);
 			builder.AppendFormat (CultureInfo.InvariantCulture, "Host: {0}:{1}\r\n", host, port);
+
 			if (proxyCredentials != null) {
 				var token = Encoding.UTF8.GetBytes (string.Format (CultureInfo.InvariantCulture, "{0}:{1}", proxyCredentials.UserName, proxyCredentials.Password));
 				var base64 = Convert.ToBase64String (token);
 				builder.AppendFormat (CultureInfo.InvariantCulture, "Proxy-Authorization: Basic {0}\r\n", base64);
 			}
+
 			builder.Append ("\r\n");
 
 			return Encoding.UTF8.GetBytes (builder.ToString ());

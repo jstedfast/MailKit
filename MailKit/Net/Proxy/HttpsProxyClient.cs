@@ -371,7 +371,7 @@ namespace MailKit.Net.Proxy {
 
 				// read until we consume the end of the headers
 				do {
-					int nread = ssl.Read (buffer, 0, 1);
+					int nread = await ssl.ReadAsync (buffer, 0, 1, cancellationToken).ConfigureAwait (false);
 
 					if (nread < 1 || HttpProxyClient.TryConsumeHeaders (builder, buffer[0], ref newline))
 						break;
