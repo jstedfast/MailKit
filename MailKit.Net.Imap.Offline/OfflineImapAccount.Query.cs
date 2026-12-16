@@ -184,6 +184,11 @@ namespace MailKit.Net.Imap.Offline {
 			}
 		}
 
+		/// <summary>Get the maximum number of local membership keys that can be seeded in one transaction.</summary>
+		/// <remarks>This local operation does not determine the size of IMAP FETCH commands.</remarks>
+		/// <value>The maximum number of UIDs per seed transaction.</value>
+		public static int MembershipSeedBatchSize => 1024;
+
 		/// <summary>
 		/// Get or create stable cached membership keys for a batch of server UIDs without fetching summaries.
 		/// </summary>
@@ -196,7 +201,7 @@ namespace MailKit.Net.Imap.Offline {
 		/// </remarks>
 		/// <param name="folderKey">The cached server folder key.</param>
 		/// <param name="uidValidity">The nonzero UIDVALIDITY observed for this batch.</param>
-		/// <param name="uids">At most <see cref="SummaryFetchBatchSize"/> valid UIDs. Unqualified UIDs are bound to this generation.</param>
+		/// <param name="uids">At most <see cref="MembershipSeedBatchSize"/> valid UIDs. Unqualified UIDs are bound to this generation.</param>
 		/// <param name="cancellationToken">The cancellation token.</param>
 		/// <returns>The local membership keys in input order, including repeated keys for repeated UIDs.</returns>
 		/// <exception cref="ArgumentNullException">
@@ -233,7 +238,7 @@ namespace MailKit.Net.Imap.Offline {
 			if (uids == null)
 				throw new ArgumentNullException (nameof (uids));
 
-			if (uids.Count > SummaryFetchBatchSize)
+			if (uids.Count > MembershipSeedBatchSize)
 				throw new ArgumentOutOfRangeException (nameof (uids));
 
 			var batch = uids.ToArray ();

@@ -1,5 +1,14 @@
 # Release Notes
 
+## Unreleased
+
+* `OfflineImapAccount.GetEnvelopeCoverageToken` lets clients reuse verified envelope
+  coverage across restarts without assuming the cached message count is a contiguous prefix.
+* Offline IMAP core summary pages fetched by UID on independent connections can now
+  overlap network reads instead of holding the SQLite cache's write gate during FETCH.
+* `SeedMessageUids` accepts up to `MembershipSeedBatchSize` (1,024) UIDs per local
+  transaction. The batch limit for network summary fetches is unchanged.
+
 ## MailKit 5.1.1 (2026-12-16)
 
 ### Security

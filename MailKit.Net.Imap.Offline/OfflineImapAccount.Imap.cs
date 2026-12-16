@@ -27,6 +27,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
@@ -43,6 +44,19 @@ namespace MailKit.Net.Imap.Offline {
 			MessageSummaryItems.BodyStructure | MessageSummaryItems.InternalDate | MessageSummaryItems.Size |
 			MessageSummaryItems.EmailId | MessageSummaryItems.ThreadId | MessageSummaryItems.References;
 		const int WorkerFetchBatchSize = 200;
+
+#if NET6_0_OR_GREATER
+		static readonly ActivitySource pageActivities = new ActivitySource ("MailKit.Net.Imap.Offline.UidPage");
+#endif
+
+		static IDisposable? MeasureUidPage (string phase)
+		{
+#if NET6_0_OR_GREATER
+			return pageActivities.StartActivity (phase);
+#else
+			return null;
+#endif
+		}
 
 		/// <summary>Get the number of messages per background summary fetch.</summary>
 		/// <remarks>Applications scheduling their own backfill may use the worker's batch size without changing the visible page size.</remarks>
@@ -1301,6 +1315,14 @@ namespace MailKit.Net.Imap.Offline {
 		{
 			verifiedGeneration = default;
 
+			var remote = await SelectPageFolderAsync (client, folder, reuseSelection, cancellationToken).ConfigureAwait (false);
+			verifiedGeneration = (folder.Key, remote.UidValidity, Revision);
+
+			return remote;
+		}
+
+		static async Task<ImapFolder> SelectPageFolderAsync (ImapClient client, OfflineImapFolder folder, bool reuseSelection, CancellationToken cancellationToken)
+		{
 			if ((folder.Attributes & Unselectable) != 0)
 				throw new InvalidOperationException ("The mailbox is not selectable.");
 
@@ -1314,9 +1336,110 @@ namespace MailKit.Net.Imap.Offline {
 				(folder.ServerId != null && remote.Id != folder.ServerId))
 				throw new FolderIdentityException ();
 
-			verifiedGeneration = (folder.Key, remote.UidValidity, Revision);
-
 			return remote;
+		}
+
+		static bool SameFlagState (OfflineImapMessage before, OfflineImapMessage after)
+		{
+			return before.Fields == after.Fields && before.Flags == after.Flags && before.KnownFlags == after.KnownFlags &&
+				before.ModSeq == after.ModSeq && before.Keywords.SequenceEqual (after.Keywords) &&
+				(before.AbsentKeywords ?? Enumerable.Empty<string> ()).SequenceEqual (after.AbsentKeywords ?? Enumerable.Empty<string> ());
+		}
+
+		async Task<IList<OfflineImapMessageSummary>> FetchCoreUidPageAsync (ImapClient client, Guid folderKey, UniqueId[] page,
+			uint validity, bool reuseSelection, CancellationToken cancellationToken)
+		{
+			while (page.Length > 0) {
+				Dictionary<uint, OfflineImapMessage> before;
+				MessageSummaryItems fields;
+				OfflineImapFolder folder;
+				long revision;
+
+				using (MeasureUidPage ("cache.read-gate-wait"))
+					await gate.WaitAsync (cancellationToken).ConfigureAwait (false);
+
+				try {
+					folder = GetQueryFolder (folderKey).Clone ();
+					CheckImapClient (client);
+					revision = SearchVersion (folderKey);
+					before = ReadPageRows (folderKey, page, null);
+					fields = GetSummaryItems (folderKey);
+				} finally {
+					gate.Release ();
+				}
+
+				ImapFolder remote;
+
+				using (MeasureUidPage ("imap.select"))
+					remote = await SelectPageFolderAsync (client, folder, reuseSelection, cancellationToken).ConfigureAwait (false);
+
+				if (remote.UidValidity != validity)
+					throw new FolderIdentityException ();
+
+				if (remote.Supports (FolderFeature.ModSequences))
+					fields |= MessageSummaryItems.ModSeq;
+
+				IList<IMessageSummary> summaries;
+
+				using (MeasureUidPage ("imap.fetch"))
+					summaries = await remote.FetchAsync (page, new FetchRequest (fields), cancellationToken).ConfigureAwait (false);
+
+				using (MeasureUidPage ("cache.write-gate-wait"))
+					await gate.WaitAsync (cancellationToken).ConfigureAwait (false);
+
+				try {
+					lock (loadLock) {
+						folder = GetQueryFolder (folderKey).Clone ();
+
+						if ((folder.Attributes & Unselectable) != 0 || !ReferenceEquals (remote, ResolveFolder (client, folder)) ||
+							remote.UidValidity != validity || (folder.UidValidity != 0 && folder.UidValidity != validity) ||
+							(folder.ServerId != null && folder.ServerId != remote.Id)) {
+							throw new FolderIdentityException ();
+						}
+
+						var next = pageStore == null ? CloneState () : null;
+						var cached = ReadPageRows (folderKey, page, next);
+
+						if (SearchVersion (folderKey) != revision) {
+							// Never recreate a membership removed or replaced while this request was on the wire.
+							page = page.Where (uid => !before.TryGetValue (uid.Id, out var old) ||
+								(cached.TryGetValue (uid.Id, out var row) && row.Key == old.Key)).ToArray ();
+
+							// Retry if membership cannot be verified or flags changed during FETCH.
+							if (page.Any (uid => !before.TryGetValue (uid.Id, out var old) ||
+								!cached.TryGetValue (uid.Id, out var row) || !SameFlagState (old, row))) {
+								continue;
+							}
+						}
+
+						verifiedGeneration = (folderKey, validity, Revision);
+						folder.UidValidity = validity;
+
+						var result = MergePage (folder, page, summaries, cached, next?.Messages);
+
+						if (result.Count > 0) {
+							cancellationToken.ThrowIfCancellationRequested ();
+
+							if (next == null) {
+								using (MeasureUidPage ("sqlite.save-page"))
+									pageStore!.SavePage (folder, cached.Values, cancellationToken);
+
+								UpdateDeferredPageEdits (cached);
+								PublishChange (new[] { folderKey });
+							} else {
+								next.Folders.Find (item => item.Key == folderKey)!.UidValidity = validity;
+								Commit (next);
+							}
+						}
+
+						return result;
+					}
+				} finally {
+					gate.Release ();
+				}
+			}
+
+			return Array.Empty<OfflineImapMessageSummary> ();
 		}
 
 		async Task<IList<OfflineImapMessageSummary>> RefreshPageAsync (ImapClient client, Guid folderKey,
@@ -1328,6 +1451,15 @@ namespace MailKit.Net.Imap.Offline {
 
 			if (pageSize < 1)
 				throw new ArgumentOutOfRangeException (nameof (pageSize));
+
+			if (requested != null && requested.Length > 0 && pageStore != null) {
+				var policy = GetSummaryPolicy (folderKey);
+
+				if (!policy.Previews && policy.Headers.Count == 0) {
+					return await FetchCoreUidPageAsync (client, folderKey, requested, expectedValidity != 0 ? expectedValidity : requested[0].Validity,
+						expectedValidity != 0, cancellationToken).ConfigureAwait (false);
+				}
+			}
 
 			await gate.WaitAsync (cancellationToken).ConfigureAwait (false);
 

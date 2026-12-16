@@ -1143,7 +1143,7 @@ namespace UnitTests.Net.Imap.Offline {
 				using var account = new OfflineImapAccount (directory, "test", (path, id) => new SummaryStore (state));
 				var batch = new[] { new UniqueId (1), new UniqueId (9) };
 
-				Assert.Throws<ArgumentOutOfRangeException> (() => account.SeedMessageUids (folder.Key, 4, new UniqueId[OfflineImapAccount.SummaryFetchBatchSize + 1]));
+				Assert.Throws<ArgumentOutOfRangeException> (() => account.SeedMessageUids (folder.Key, 4, new UniqueId[OfflineImapAccount.MembershipSeedBatchSize + 1]));
 				var keys = account.SeedMessageUids (folder.Key, 4, batch);
 				var cached = account.GetCachedMembership (keys[1]);
 				Assert.That (keys[1], Is.EqualTo (original.Key));
