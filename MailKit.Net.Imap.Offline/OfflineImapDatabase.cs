@@ -220,6 +220,102 @@ namespace MailKit.Net.Imap.Offline {
 			return Convert.ToInt32 (cmd.ExecuteScalar ());
 		}
 
+		void EnsureArrivalIndex (SqliteCommand command)
+		{
+			command.CommandText = @"SELECT count(*) FROM sqlite_master WHERE (type='table' AND name='arrival_members')
+				OR (type='index' AND name='arrival_order') OR (type='trigger' AND name IN ('arrival_insert','arrival_update','arrival_delete'))";
+
+			long artifacts = (long) command.ExecuteScalar ()!;
+
+			if (artifacts == 5)
+				return;
+
+			if (artifacts != 0)
+				throw new InvalidDataException ("The cached arrival index is incomplete. Preserve this directory for recovery.");
+
+			// A full payload scan otherwise issues a separate file read for every SQLite
+			// page. Map the existing file during the one-time build, not for normal use.
+			command.CommandText = "PRAGMA mmap_size";
+
+			long previous = Convert.ToInt64 (command.ExecuteScalar ());
+
+			try {
+				if (Environment.Is64BitProcess) {
+					command.CommandText = "PRAGMA mmap_size=4294967296";
+					command.ExecuteNonQuery ();
+				}
+
+				CreateArrivalIndex (command);
+			} finally {
+				command.Transaction = null;
+				command.CommandText = "PRAGMA mmap_size=" + previous.ToString (CultureInfo.InvariantCulture);
+				command.ExecuteNonQuery ();
+			}
+		}
+
+		void CreateArrivalIndex (SqliteCommand command)
+		{
+			// SQLite rounds fractional seconds. Normalize only the whole seconds to UTC,
+			// then append the original ISO fraction so two adjacent ticks remain distinct.
+			const string zone = "(CASE WHEN substr(d,-1)='Z' THEN 1 ELSE 6 END)";
+			const string insert = @"INSERT OR REPLACE INTO arrival_members(folder,arrival,uid,key,not_deleted)
+				SELECT folder,coalesce(datetime(substr(d,1,19)||substr(d,-" + zone + @")),'0001-01-01 00:00:00')
+					||coalesce(rtrim(rtrim(substr(d,20,length(d)-19-" + zone + @"),'0'),'.'),''),
+					uid,key,not_deleted FROM (SELECT key,json_extract(payload,'$.FolderKey') AS folder,
+					json_extract(payload,'$.InternalDate') AS d,coalesce(json_extract(payload,'$.Uid'),0) AS uid,";
+			string projection = insert + FormattableString.Invariant ($@"(coalesce(json_extract(payload,'$.Flags'),0) & {(int) MessageFlags.Deleted})=0 AND
+					((coalesce(json_extract(payload,'$.Fields'),0) & {(int) MessageSummaryItems.Flags})!=0 OR
+					 (coalesce(json_extract(payload,'$.KnownFlags'),0) & {(int) MessageFlags.Deleted})!=0) AS not_deleted
+					FROM entries WHERE kind=1 AND json_extract(payload,'$.Envelope') IS NOT NULL");
+			string put = projection + " AND key=new.key);";
+			const string remove = "DELETE FROM arrival_members WHERE key=old.key;";
+
+			// A separate narrow table avoids SQLite seeking into the large WITHOUT ROWID
+			// payload table for every key (even when using an expression index).
+			using var transaction = connection.BeginTransaction ();
+			command.Transaction = transaction;
+			command.CommandText = @"CREATE TABLE arrival_members(folder TEXT NOT NULL,arrival TEXT NOT NULL,uid INTEGER NOT NULL,
+					key TEXT PRIMARY KEY,not_deleted INTEGER NOT NULL) WITHOUT ROWID;
+				CREATE TRIGGER arrival_insert AFTER INSERT ON entries WHEN new.kind=1 BEGIN
+					DELETE FROM arrival_members WHERE key=new.key; " + put + @" END;
+				CREATE TRIGGER arrival_delete AFTER DELETE ON entries WHEN old.kind=1 BEGIN " + remove + @" END;
+				CREATE TRIGGER arrival_update AFTER UPDATE ON entries WHEN old.kind=1 OR new.kind=1 BEGIN " + remove + put + " END;" +
+				projection + "); CREATE INDEX arrival_order ON arrival_members(folder,arrival,uid,key,not_deleted);";
+			command.ExecuteNonQuery ();
+			transaction.Commit ();
+		}
+
+		internal Guid[] GetArrivalKeys (Guid folder, SortOrder order, bool excludeDeleted, CancellationToken cancellationToken)
+		{
+			using var command = connection.CreateCommand ();
+			var keys = new List<Guid> ();
+
+			using var registration = cancellationToken.Register (() => SQLitePCL.raw.sqlite3_interrupt (connection.Handle));
+
+			try {
+				cancellationToken.ThrowIfCancellationRequested ();
+
+				EnsureArrivalIndex (command);
+
+				cancellationToken.ThrowIfCancellationRequested ();
+
+				command.CommandText = "SELECT key FROM arrival_members WHERE folder=$folder" + (excludeDeleted ? " AND not_deleted=1" : "") +
+					" ORDER BY arrival" + (order == SortOrder.Descending ? " DESC" : "") + ",uid,key";
+				command.Parameters.AddWithValue ("$folder", folder.ToString ("D"));
+
+				using var reader = command.ExecuteReader ();
+
+				while (reader.Read ()) {
+					cancellationToken.ThrowIfCancellationRequested ();
+					keys.Add (Guid.ParseExact (reader.GetString (0), "N"));
+				}
+			} catch (SqliteException ex) when (ex.SqliteErrorCode == 9 && cancellationToken.IsCancellationRequested) {
+				throw new OperationCanceledException ("The cached arrival query was canceled.", ex, cancellationToken);
+			}
+
+			return keys.ToArray ();
+		}
+
 		static T Read<T> (string json, JsonTypeInfo<T> type) where T : class
 		{
 			return JsonSerializer.Deserialize (json, type) ?? throw new InvalidDataException ("Invalid offline cache entry.");

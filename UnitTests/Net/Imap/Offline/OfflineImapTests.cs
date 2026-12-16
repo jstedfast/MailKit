@@ -994,6 +994,42 @@ namespace UnitTests.Net.Imap.Offline {
 		}
 
 		[Test]
+		public void TestCachedArrivalOrder ()
+		{
+			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
+			var folder = Guid.NewGuid ();
+
+			try {
+				SeedDeferredInbox (directory, folder, 5, null);
+				using var db = new SqliteConnection (new SqliteConnectionStringBuilder { DataSource = Path.Combine (directory, "account.db"), Pooling = false }.ToString ());
+				db.Open ();
+				using var command = db.CreateCommand ();
+				command.CommandText = @"UPDATE entries SET payload=json_set(payload,'$.InternalDate',CASE json_extract(payload,'$.Uid')
+					WHEN 1 THEN '2025-01-02T03:04:05.0000002+00:00'
+					WHEN 2 THEN '2025-01-01T22:04:05.0000001-05:00'
+					WHEN 3 THEN '2025-01-02T03:04:05.0000001Z' END,
+					'$.KnownFlags',CASE WHEN json_extract(payload,'$.Uid')=4 THEN 0 ELSE $deleted END)
+					WHERE kind=1;
+					UPDATE entries SET payload=json_remove(payload,'$.Envelope') WHERE kind=1 AND json_extract(payload,'$.Uid')=5;";
+				command.Parameters.AddWithValue ("$deleted", (int) MessageFlags.Deleted);
+				command.ExecuteNonQuery ();
+
+				using var account = new OfflineImapAccount (directory, "test", true);
+				var keys = account.GetSummaries (folder, 0, 5, SortOrder.Ascending).Select (m => m.Key).ToArray ();
+				Assert.That (account.GetCachedArrivalKeys (folder, SortOrder.Ascending, false), Is.EqualTo (new[] { keys[3], keys[1], keys[2], keys[0] }));
+				Assert.That (account.GetCachedArrivalKeys (folder, SortOrder.Descending, true), Is.EqualTo (new[] { keys[0], keys[1], keys[2] }));
+
+				command.CommandText = "UPDATE entries SET payload=json_remove(payload,'$.InternalDate') WHERE kind=1 AND json_extract(payload,'$.Uid')=1";
+				command.ExecuteNonQuery ();
+				Assert.That (account.GetCachedArrivalKeys (folder, SortOrder.Descending, true), Is.EqualTo (new[] { keys[1], keys[2], keys[0] }));
+				account.QueueAddFlags (keys[1], MessageFlags.Deleted);
+				Assert.That (account.GetCachedArrivalKeys (folder, SortOrder.Descending, true), Is.EqualTo (new[] { keys[2], keys[0] }));
+			} finally {
+				Directory.Delete (directory, true);
+			}
+		}
+
+		[Test]
 		public void TestSeedMessageUidsWithPendingEdit ()
 		{
 			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
