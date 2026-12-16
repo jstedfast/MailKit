@@ -131,7 +131,7 @@ namespace UnitTests.Security {
 
 			sasl.Challenge (null);
 
-			var response = sasl.Challenge (CreateIterationCountChallenge ("1000000"));
+			var response = sasl.Challenge (CreateIterationCountChallenge ("2000000"));
 
 			Assert.That (response, Is.Not.Empty);
 			Assert.That (sasl.IsAuthenticated, Is.False);
@@ -144,13 +144,13 @@ namespace UnitTests.Security {
 
 			await sasl.ChallengeAsync (null);
 
-			var response = await sasl.ChallengeAsync (CreateIterationCountChallenge ("1000000"));
+			var response = await sasl.ChallengeAsync (CreateIterationCountChallenge ("2000000"));
 
 			Assert.That (response, Is.Not.Empty);
 			Assert.That (sasl.IsAuthenticated, Is.False);
 		}
 
-		[TestCase ("1000001")]
+		[TestCase ("2000001")]
 		[TestCase ("2147483647")]
 		public void TestExcessiveIterationCount (string iterations)
 		{
@@ -164,7 +164,7 @@ namespace UnitTests.Security {
 			Assert.That (sasl.IsAuthenticated, Is.False);
 		}
 
-		[TestCase ("1000001")]
+		[TestCase ("2000001")]
 		[TestCase ("2147483647")]
 		public async Task TestExcessiveIterationCountAsync (string iterations)
 		{

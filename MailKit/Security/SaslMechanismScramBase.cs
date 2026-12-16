@@ -48,7 +48,7 @@ namespace MailKit.Security {
 			Validate
 		}
 
-		const int MaxIterationCount = 1000000;
+		const int MaxIterationCount = 2000000;
 
 		ChannelBindingKind channelBindingKind;
 		bool negotiatedChannelBinding;

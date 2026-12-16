@@ -6,7 +6,7 @@
 
 * HTTPS proxy connections now validate the TLS certificate against the proxy hostname,
   not the tunnel destination. The `CONNECT` request still names the destination.
-* SCRAM authentication rejects server iteration counts above 1,000,000 with a
+* SCRAM authentication rejects server iteration counts above 2,000,000 with a
   `SaslException` (`InvalidChallenge`) before deriving the salted password.
 
 ## MailKit 5.1.0 (2026-12-09)
