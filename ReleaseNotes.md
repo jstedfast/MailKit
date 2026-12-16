@@ -1,5 +1,10 @@
 # Release Notes
 
+## Unreleased
+
+* A rejected IMAP SELECT or EXAMINE now closes the previously selected folder
+  locally instead of leaving `IsOpen` true.
+
 ## MailKit 5.1.1 (2026-12-16)
 
 ### Security

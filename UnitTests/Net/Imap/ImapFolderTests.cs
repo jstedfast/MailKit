@@ -41,6 +41,60 @@ namespace UnitTests.Net.Imap {
 	{
 		static readonly Encoding Latin1 = Encoding.GetEncoding (28591);
 
+		static List<ImapReplayCommand> CreateFailedReselectCommands (string command)
+		{
+			return new List<ImapReplayCommand> {
+				new ImapReplayCommand ("", "dovecot.greeting.txt"),
+				new ImapReplayCommand ("A00000000 LOGIN username password\r\n", "dovecot.authenticate+gmail-capabilities.txt"),
+				new ImapReplayCommand ("A00000001 NAMESPACE\r\n", "dovecot.namespace.txt"),
+				new ImapReplayCommand ("A00000002 LIST \"\" \"INBOX\" RETURN (SUBSCRIBED CHILDREN)\r\n", "dovecot.list-inbox.txt"),
+				new ImapReplayCommand ("A00000003 LIST (SPECIAL-USE) \"\" \"*\" RETURN (SUBSCRIBED CHILDREN)\r\n", "dovecot.list-special-use.txt"),
+				new ImapReplayCommand ("A00000004 SELECT INBOX (CONDSTORE)\r\n", "common.select-inbox.txt"),
+				new ImapReplayCommand ($"A00000005 {command} INBOX (CONDSTORE)\r\n", ImapReplayCommandResponse.NO),
+				new ImapReplayCommand ("A00000006 SELECT INBOX (CONDSTORE)\r\n", "common.select-inbox.txt")
+			};
+		}
+
+		[Test]
+		public void TestFailedReselect ()
+		{
+			using var client = new ImapClient () { TagPrefix = 'A' };
+			client.Connect (new ImapReplayStream (CreateFailedReselectCommands ("SELECT"), false), "localhost", 143, SecureSocketOptions.None);
+			client.AuthenticationMechanisms.Clear ();
+			client.Authenticate ("username", "password");
+			var inbox = client.Inbox;
+			inbox.Open (FolderAccess.ReadWrite);
+			int closed = 0;
+			inbox.Closed += (sender, args) => closed++;
+
+			Assert.Throws<ImapCommandException> (() => inbox.Open (FolderAccess.ReadWrite));
+			Assert.That (inbox.IsOpen, Is.False);
+			Assert.That (inbox.Access, Is.EqualTo (FolderAccess.None));
+			Assert.That (closed, Is.EqualTo (1));
+			Assert.That (client.IsAuthenticated, Is.True);
+			Assert.That (inbox.Open (FolderAccess.ReadWrite), Is.EqualTo (FolderAccess.ReadWrite));
+		}
+
+		[Test]
+		public async Task TestFailedReselectAsync ()
+		{
+			using var client = new ImapClient () { TagPrefix = 'A' };
+			await client.ConnectAsync (new ImapReplayStream (CreateFailedReselectCommands ("EXAMINE"), true), "localhost", 143, SecureSocketOptions.None);
+			client.AuthenticationMechanisms.Clear ();
+			await client.AuthenticateAsync ("username", "password");
+			var inbox = client.Inbox;
+			await inbox.OpenAsync (FolderAccess.ReadWrite);
+			int closed = 0;
+			inbox.Closed += (sender, args) => closed++;
+
+			Assert.ThrowsAsync<ImapCommandException> (() => inbox.OpenAsync (FolderAccess.ReadOnly));
+			Assert.That (inbox.IsOpen, Is.False);
+			Assert.That (inbox.Access, Is.EqualTo (FolderAccess.None));
+			Assert.That (closed, Is.EqualTo (1));
+			Assert.That (client.IsAuthenticated, Is.True);
+			Assert.That (await inbox.OpenAsync (FolderAccess.ReadWrite), Is.EqualTo (FolderAccess.ReadWrite));
+		}
+
 		static MimeMessage CreateThreadableMessage (string subject, string msgid, string references, DateTimeOffset date)
 		{
 			var message = new MimeMessage ();

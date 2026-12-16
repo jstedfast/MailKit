@@ -369,6 +369,10 @@ namespace MailKit.Net.Imap {
 
 		void ProcessOpenResponse (ImapCommand ic, FolderAccess access)
 		{
+			// A failed SELECT or EXAMINE leaves no mailbox selected (RFC 3501, 6.3.1).
+			if (ic.Response != ImapCommandResponse.Ok)
+				Engine.Selected?.Close ();
+
 			ProcessResponseCodes (ic, this);
 
 			ic.ThrowIfNotOk (access == FolderAccess.ReadOnly ? "EXAMINE" : "SELECT");
