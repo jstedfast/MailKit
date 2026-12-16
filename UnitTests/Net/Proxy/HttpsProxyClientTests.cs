@@ -25,6 +25,8 @@
 //
 
 using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
@@ -41,6 +43,9 @@ namespace UnitTests.Net.Proxy {
 		{
 			using (var rsa = RSA.Create (4096)) {
 				var req = new CertificateRequest ("cn=MailKit Proxy", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+				var names = new SubjectAlternativeNameBuilder ();
+				names.AddDnsName ("localhost");
+				req.CertificateExtensions.Add (names.Build ());
 				req.CertificateExtensions.Add (new X509KeyUsageExtension (X509KeyUsageFlags.DigitalSignature, true));
 
 				var cert = req.CreateSelfSigned (DateTimeOffset.Now, DateTimeOffset.Now.AddYears (5));
@@ -136,50 +141,36 @@ namespace UnitTests.Net.Proxy {
 		[Test]
 		public void TestConnectWithCredentials ()
 		{
+			using var destination = new TcpListener (IPAddress.Loopback, 0);
+			destination.Start ();
+
 			using (var server = new HttpProxyListener (certificate)) {
 				server.Start (IPAddress.Loopback, 0);
 
 				var credentials = new NetworkCredential ("username", "password");
-				var proxy = new HttpsProxyClient (server.IPAddress.ToString (), server.Port, credentials) {
-					ServerCertificateValidationCallback = (s, c, ch, e) => true,
+				var proxy = new HttpsProxyClient ("localhost", server.Port, credentials) {
+					ServerCertificateValidationCallback = (s, c, ch, e) => (e & ~SslPolicyErrors.RemoteCertificateChainErrors) == SslPolicyErrors.None,
 					CheckCertificateRevocation = false
 				};
-				Stream stream = null;
-
-				try {
-					stream = proxy.Connect ("www.google.com", 80, ConnectTimeout);
-				} catch (TimeoutException) {
-					Assert.Inconclusive ("Timed out.");
-				} catch (Exception ex) {
-					Assert.Fail (ex.Message);
-				} finally {
-					stream?.Dispose ();
-				}
+				using var stream = proxy.Connect ("127.0.0.1", ((IPEndPoint) destination.LocalEndpoint).Port, ConnectTimeout);
 			}
 		}
 
 		[Test]
 		public async Task TestConnectWithCredentialsAsync ()
 		{
+			using var destination = new TcpListener (IPAddress.Loopback, 0);
+			destination.Start ();
+
 			using (var server = new HttpProxyListener (certificate)) {
 				server.Start (IPAddress.Loopback, 0);
 
 				var credentials = new NetworkCredential ("username", "password");
-				var proxy = new HttpsProxyClient (server.IPAddress.ToString (), server.Port, credentials) {
-					ServerCertificateValidationCallback = (s, c, ch, e) => true,
+				var proxy = new HttpsProxyClient ("localhost", server.Port, credentials) {
+					ServerCertificateValidationCallback = (s, c, ch, e) => (e & ~SslPolicyErrors.RemoteCertificateChainErrors) == SslPolicyErrors.None,
 					CheckCertificateRevocation = false
 				};
-				Stream stream = null;
-
-				try {
-					stream = await proxy.ConnectAsync ("www.google.com", 80, ConnectTimeout);
-				} catch (TimeoutException) {
-					Assert.Inconclusive ("Timed out.");
-				} catch (Exception ex) {
-					Assert.Fail (ex.Message);
-				} finally {
-					stream?.Dispose ();
-				}
+				using var stream = await proxy.ConnectAsync ("127.0.0.1", ((IPEndPoint) destination.LocalEndpoint).Port, ConnectTimeout);
 			}
 		}
 	}

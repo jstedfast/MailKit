@@ -1115,6 +1115,9 @@ namespace MailKit.Net.Smtp {
 						}
 
 						saslException = null;
+					} catch (OperationCanceledException) when (IsConnected) {
+						Disconnect (uri.Host, uri.Port, GetSecureSocketOptions (uri), false);
+						throw;
 					} catch (SaslException ex) {
 						// reset the authentication state
 						response = SendCommandInternal (SmtpCommand.Auth, "\r\n", cancellationToken);
@@ -1272,6 +1275,9 @@ namespace MailKit.Net.Smtp {
 							}
 
 							saslException = null;
+						} catch (OperationCanceledException) when (IsConnected) {
+							Disconnect (uri.Host, uri.Port, GetSecureSocketOptions (uri), false);
+							throw;
 						} catch (SaslException ex) {
 							// reset the authentication state
 							response = SendCommandInternal (SmtpCommand.Auth, "\r\n", cancellationToken);

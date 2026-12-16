@@ -1,39 +1,26 @@
 # Release Notes
 
-## Unreleased
+## MailKit 5.1.1 (2026-12-16)
 
-### Offline IMAP preview
+### Security
 
-`OfflineImapAccount.TryGetCachedSummaryKeys` adds indexed From, Subject, Size and Importance
-ordering to the deferred SQLite cache. These four indexes are built in one pass on first use.
+* HTTPS proxy connections now use the proxy hostname for TLS server name indication (SNI)
+  and certificate validation. Previously, a certificate valid only for the tunnel destination
+  could be accepted for the proxy. The `CONNECT` request still names the destination.
+* SCRAM authentication rejects server iteration counts above 2,000,000 with a
+  `SaslException` (`InvalidChallenge`) before deriving the salted password. Cancellation
+  is also honored during derivation rather than waiting for all iterations to finish.
+* SMTP now disconnects if authentication is canceled while the server is waiting
+  for a SASL response. Reconnect before sending another command.
 
-`OfflineImapAccount.GetCachedArrivalKeys` returns cached membership keys in received-date
-order. Deferred SQLite caches build the date index on first use and maintain it on subsequent writes.
+### Proxy fixes
 
-UID-based moves now use `UID MOVE` on servers advertising MOVE even without UIDPLUS.
-The result is an empty UID mapping if the server does not return COPYUID.
-
-`OfflineImapAccount.RemoveExpungedUids` updates cached source memberships after a confirmed
-move or expunge without synchronizing the entire mailbox.
-
-`OfflineImapQuerySnapshot.GetPageAsync` now reuses the selected mailbox instead of sending
-another `EXAMINE` before fetching summaries. It still checks the mailbox identity and UIDVALIDITY.
-
-An overload of `OfflineImapAccount.ReplayFlagChangesAsync` lets clients refresh mailbox
-counts between confirmed flag batches, including after verification of an interrupted STORE.
-Clients can also yield between batches to download a selected message, then resume the remaining edits.
-
-Folder discovery in the deferred SQLite IMAP cache now reconciles hierarchy changes without loading
-unrelated message summaries when there are no pending journal entries.
-
-`OfflineImapAccount.SeedMessageUids` now maps a bounded batch of server UIDs to durable
-membership keys for offline edits without downloading messages or marking envelopes or flags as cached.
-For a newly discovered mailbox, verify its UIDVALIDITY with `OpenReadOnlyFolderAsync` before seeding.
-
-`ReplayFlagChangesAsync` replays queued flag deltas, checks interrupted STORE outcomes and rolls
-back edits refused by a read-only mailbox. Existing `ReplayAsync` conflict handling is unchanged.
-`QueueFlagDelta` records explicit user edits without a stale MODSEQ precondition or replacing
-other flags. Cached messages and summaries expose `IsSeen` separately from unknown flags.
+* `WebProxyClient.ConnectAsync` now honors proxy bypass rules and connects directly
+  when the target is exempt, matching `Connect` ([#2044](https://github.com/jstedfast/MailKit/pull/2044)).
+* HTTP and HTTPS proxies now receive bracketed IPv6 destination addresses in both
+  the `CONNECT` request target and the `Host` header ([#2045](https://github.com/jstedfast/MailKit/pull/2045)).
+* `HttpsProxyClient.ConnectAsync` now reads the proxy response headers asynchronously,
+  honors cancellation during the read, and stops reading if the proxy closes the connection.
 
 ## MailKit 5.1.0 (2026-12-09)
 

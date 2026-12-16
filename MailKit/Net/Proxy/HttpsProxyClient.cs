@@ -274,14 +274,14 @@ namespace MailKit.Net.Proxy {
 
 			try {
 #if NET5_0_OR_GREATER
-				ssl.AuthenticateAsClient (GetSslClientAuthenticationOptions (host, ValidateRemoteCertificate));
+				ssl.AuthenticateAsClient (GetSslClientAuthenticationOptions (ProxyHost, ValidateRemoteCertificate));
 #else
-				ssl.AuthenticateAsClient (host, ClientCertificates, SslProtocols, CheckCertificateRevocation);
+				ssl.AuthenticateAsClient (ProxyHost, ClientCertificates, SslProtocols, CheckCertificateRevocation);
 #endif
 			} catch (Exception ex) {
 				ssl.Dispose ();
 
-				throw SslHandshakeException.Create (ref sslValidationInfo, ex, false, "HTTP", host, port, 443, 80);
+				throw SslHandshakeException.Create (ref sslValidationInfo, ex, false, "HTTP", ProxyHost, ProxyPort, 443, 80);
 			}
 
 			var command = HttpProxyClient.GetConnectCommand (host, port, ProxyCredentials);
@@ -350,14 +350,14 @@ namespace MailKit.Net.Proxy {
 
 			try {
 #if NET5_0_OR_GREATER || NETSTANDARD2_1_OR_GREATER
-				await ssl.AuthenticateAsClientAsync (GetSslClientAuthenticationOptions (host, ValidateRemoteCertificate), cancellationToken).ConfigureAwait (false);
+				await ssl.AuthenticateAsClientAsync (GetSslClientAuthenticationOptions (ProxyHost, ValidateRemoteCertificate), cancellationToken).ConfigureAwait (false);
 #else
-				await ssl.AuthenticateAsClientAsync (host, ClientCertificates, SslProtocols, CheckCertificateRevocation).ConfigureAwait (false);
+				await ssl.AuthenticateAsClientAsync (ProxyHost, ClientCertificates, SslProtocols, CheckCertificateRevocation).ConfigureAwait (false);
 #endif
 			} catch (Exception ex) {
 				ssl.Dispose ();
 
-				throw SslHandshakeException.Create (ref sslValidationInfo, ex, false, "HTTP", host, port, 443, 80);
+				throw SslHandshakeException.Create (ref sslValidationInfo, ex, false, "HTTP", ProxyHost, ProxyPort, 443, 80);
 			}
 
 			var command = HttpProxyClient.GetConnectCommand (host, port, ProxyCredentials);
@@ -371,9 +371,9 @@ namespace MailKit.Net.Proxy {
 
 				// read until we consume the end of the headers
 				do {
-					int nread = ssl.Read (buffer, 0, 1);
+					int nread = await ssl.ReadAsync (buffer, 0, 1, cancellationToken).ConfigureAwait (false);
 
-					if (HttpProxyClient.TryConsumeHeaders (builder, buffer[0], ref newline))
+					if (nread < 1 || HttpProxyClient.TryConsumeHeaders (builder, buffer[0], ref newline))
 						break;
 				} while (true);
 

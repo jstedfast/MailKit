@@ -2,7 +2,7 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2011/08/nuspec.xsd">
   <metadata minClientVersion="2.12">
     <id>MailKit</id>
-    <version>5.1.0</version>
+    <version>5.1.1</version>
     <title>MailKit</title>
     <authors>Jeffrey Stedfast</authors>
     <owners>Jeffrey Stedfast</owners>
@@ -26,11 +26,12 @@ Features include:
     </description>
     <summary>An Open Source .NET mail-client library for Windows, Mac, Linux, and mobile platforms such as iOS and Android.</summary>
     <releaseNotes>
-MailKit 5.1.0 updates MimeKit.Core to 5.1.0 and adds BodyPartIterator for traversing IMAP body structures.
+MailKit 5.1.1 is a security and bugfix release that updates MimeKit.Core to 5.1.1.
 
-* Client-side OrderBy.Arrival and OrderBy.ReverseArrival now require MessageSummaryItems.InternalDate. Use OrderBy.Index or OrderBy.ReverseIndex to keep the previous mailbox order.
-* IMAP and SMTP now require a fresh capability exchange after STARTTLS.
-* Improved IMAP parsing and search performance, and reduced the number of stream writes for large IMAP and SMTP transfers.
+* HTTPS proxy connections now use the proxy hostname, not the tunnel destination, for TLS SNI and certificate validation.
+* SCRAM authentication rejects server iteration counts above 2,000,000 and honors cancellation during password derivation.
+* SMTP now disconnects if authentication is canceled while the server is waiting for a SASL response. Reconnect before sending another command.
+* HTTP and HTTPS proxy requests now bracket IPv6 destination addresses. WebProxyClient.ConnectAsync honors proxy bypass rules, and HttpsProxyClient.ConnectAsync handles cancellation and end-of-stream when reading response headers.
 
 Full release notes: https://github.com/jstedfast/MailKit/blob/master/ReleaseNotes.md
     </releaseNotes>
@@ -57,37 +58,37 @@ Full release notes: https://github.com/jstedfast/MailKit/blob/master/ReleaseNote
         <dependency id="System.Formats.Asn1" version="10.0.0" />
         <dependency id="Microsoft.Bcl.AsyncInterfaces" version="10.0.0" />
         <dependency id="System.Threading.Tasks.Extensions" version="4.6.3" />
-        <dependency id="MimeKit.Core" version="5.1.0" />
+        <dependency id="MimeKit.Core" version="5.1.1" />
       </group>
       <group targetFramework="net47">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
         <dependency id="Microsoft.Bcl.AsyncInterfaces" version="10.0.0" />
         <dependency id="System.Threading.Tasks.Extensions" version="4.6.3" />
-        <dependency id="MimeKit.Core" version="5.1.0" />
+        <dependency id="MimeKit.Core" version="5.1.1" />
       </group>
       <group targetFramework="net48">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
         <dependency id="Microsoft.Bcl.AsyncInterfaces" version="10.0.0" />
         <dependency id="System.Threading.Tasks.Extensions" version="4.6.3" />
-        <dependency id="MimeKit.Core" version="5.1.0" />
+        <dependency id="MimeKit.Core" version="5.1.1" />
       </group>
       <group targetFramework="net8.0">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
-        <dependency id="MimeKit.Core" version="5.1.0" />
+        <dependency id="MimeKit.Core" version="5.1.1" />
       </group>
       <group targetFramework="net10.0">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
-        <dependency id="MimeKit.Core" version="5.1.0" />
+        <dependency id="MimeKit.Core" version="5.1.1" />
       </group>
       <group targetFramework="netstandard2.0">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
         <dependency id="Microsoft.Bcl.AsyncInterfaces" version="10.0.0" />
         <dependency id="System.Threading.Tasks.Extensions" version="4.6.3" />
-        <dependency id="MimeKit.Core" version="5.1.0" />
+        <dependency id="MimeKit.Core" version="5.1.1" />
       </group>
       <group targetFramework="netstandard2.1">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
-        <dependency id="MimeKit.Core" version="5.1.0" />
+        <dependency id="MimeKit.Core" version="5.1.1" />
       </group>
     </dependencies>
   </metadata>

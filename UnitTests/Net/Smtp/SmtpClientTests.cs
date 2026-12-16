@@ -1715,6 +1715,66 @@ namespace UnitTests.Net.Smtp {
 			}
 		}
 
+		sealed class CancelOnAuthChallengeStream : SmtpReplayStream
+		{
+			readonly CancellationTokenSource cancellation;
+
+			public CancelOnAuthChallengeStream (CancellationTokenSource cancellation, bool asyncIO) : base (new List<SmtpReplayCommand> {
+				new SmtpReplayCommand ("", "comcast-greeting.txt"),
+				new SmtpReplayCommand ("EHLO localhost\r\n", "comcast-ehlo.txt"),
+				new SmtpReplayCommand ("AUTH LOGIN\r\n", "comcast-auth-login-username.txt")
+			}, asyncIO)
+			{
+				this.cancellation = cancellation;
+			}
+
+			public override int Read (byte[] buffer, int offset, int count)
+			{
+				int nread = base.Read (buffer, offset, count);
+
+				if (nread >= 4 && Encoding.ASCII.GetString (buffer, offset, 4) == "334 ")
+					cancellation.Cancel ();
+
+				return nread;
+			}
+		}
+
+		[TestCase (true)]
+		[TestCase (false)]
+		public void TestCancelAuthChallenge (bool explicitMechanism)
+		{
+			using var cancellation = new CancellationTokenSource ();
+			using var client = new SmtpClient { LocalDomain = "localhost" };
+			client.Connect (new CancelOnAuthChallengeStream (cancellation, false), "localhost", 25, SecureSocketOptions.None);
+			client.AuthenticationMechanisms.Remove ("PLAIN");
+
+			if (explicitMechanism)
+				Assert.Throws<OperationCanceledException> (() => client.Authenticate (new SaslMechanismLogin ("user", "password"), cancellation.Token));
+			else
+				Assert.Throws<OperationCanceledException> (() => client.Authenticate ("user", "password", cancellation.Token));
+
+			Assert.That (client.IsConnected, Is.False);
+			Assert.Throws<ServiceNotConnectedException> (() => client.NoOp ());
+		}
+
+		[TestCase (true)]
+		[TestCase (false)]
+		public async Task TestCancelAuthChallengeAsync (bool explicitMechanism)
+		{
+			using var cancellation = new CancellationTokenSource ();
+			using var client = new SmtpClient { LocalDomain = "localhost" };
+			await client.ConnectAsync (new CancelOnAuthChallengeStream (cancellation, true), "localhost", 25, SecureSocketOptions.None);
+			client.AuthenticationMechanisms.Remove ("PLAIN");
+
+			if (explicitMechanism)
+				Assert.ThrowsAsync<OperationCanceledException> (() => client.AuthenticateAsync (new SaslMechanismLogin ("user", "password"), cancellation.Token));
+			else
+				Assert.ThrowsAsync<OperationCanceledException> (() => client.AuthenticateAsync ("user", "password", cancellation.Token));
+
+			Assert.That (client.IsConnected, Is.False);
+			Assert.ThrowsAsync<ServiceNotConnectedException> (() => client.NoOpAsync ());
+		}
+
 		// Exercise the post-SASL greeting without needing a real SASL security layer.
 		sealed class TestSecurityLayerMechanism : SaslMechanismPlain
 		{
