@@ -885,6 +885,60 @@ namespace MailKit.Net.Imap.Offline {
 		}
 
 		/// <summary>
+		/// Gets membership keys with cached envelopes in IMAP arrival (internal date) order.
+		/// </summary>
+		/// <remarks>
+		/// This is a local snapshot, including projected edits. Missing dates sort as the earliest
+		/// possible instant. Ties use ascending UID, then membership key, in either direction.
+		/// </remarks>
+		/// <param name="folderKey">The cached mailbox.</param>
+		/// <param name="order">Ascending or descending arrival time.</param>
+		/// <param name="excludeDeleted">Include only memberships known not to have the Deleted flag.</param>
+		/// <param name="cancellationToken">Cancels local index creation or reading.</param>
+		/// <returns>Ordered stable local keys, not server UIDs.</returns>
+		/// <exception cref="ArgumentOutOfRangeException">The order is neither ascending nor descending.</exception>
+		/// <exception cref="KeyNotFoundException">The mailbox is not cached.</exception>
+		/// <exception cref="ObjectDisposedException">The account was disposed.</exception>
+		/// <exception cref="OperationCanceledException">The operation was canceled.</exception>
+		public Guid[] GetCachedArrivalKeys (Guid folderKey, SortOrder order, bool excludeDeleted, CancellationToken cancellationToken = default)
+		{
+			if (order != SortOrder.Ascending && order != SortOrder.Descending)
+				throw new ArgumentOutOfRangeException (nameof (order));
+
+			lock (loadLock) {
+				ThrowIfDisposed ();
+
+				cancellationToken.ThrowIfCancellationRequested ();
+
+				if (pageStore != null && journalView == null && (!excludeDeleted || deferredEdits.Count == 0)) {
+					if (pageStore.FindFolder (folderKey) == null)
+						throw new KeyNotFoundException ("Unknown mailbox.");
+
+					return pageStore.GetArrivalKeys (folderKey, order, excludeDeleted, cancellationToken);
+				}
+			}
+
+			var hits = new List<(long Date, uint Uid, Guid Key)> ();
+
+			foreach (var item in GetSearchRows (folderKey, cancellationToken)) {
+				cancellationToken.ThrowIfCancellationRequested ();
+
+				if (item.Envelope == null || (excludeDeleted && ((item.Flags & MessageFlags.Deleted) != 0 ||
+					((item.Fields & MessageSummaryItems.Flags) == 0 && (item.KnownFlags & MessageFlags.Deleted) == 0))))
+					continue;
+
+				hits.Add ((item.InternalDate?.UtcDateTime.Ticks ?? 0, item.Uid, item.Key));
+			}
+
+			var sorted = order == SortOrder.Descending ? hits.OrderByDescending (h => h.Date) : hits.OrderBy (h => h.Date);
+			var keys = sorted.ThenBy (h => h.Uid).ThenBy (h => h.Key).Select (h => h.Key).ToArray ();
+
+			cancellationToken.ThrowIfCancellationRequested ();
+
+			return keys;
+		}
+
+		/// <summary>
 		/// Read a page of cached summaries in mailbox index order without materializing the rest of the folder.
 		/// </summary>
 		/// <remarks>

@@ -4,6 +4,9 @@
 
 ### Offline IMAP preview
 
+`OfflineImapAccount.GetCachedArrivalKeys` returns cached membership keys in received-date
+order. Deferred SQLite caches build the date index on first use and maintain it on subsequent writes.
+
 UID-based moves now use `UID MOVE` on servers advertising MOVE even without UIDPLUS.
 The result is an empty UID mapping if the server does not return COPYUID.
 
