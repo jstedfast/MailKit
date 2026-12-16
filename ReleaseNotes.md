@@ -8,6 +8,8 @@
   not the tunnel destination. The `CONNECT` request still names the destination.
 * SCRAM authentication rejects server iteration counts above 2,000,000 with a
   `SaslException` (`InvalidChallenge`) before deriving the salted password.
+* SMTP now disconnects if authentication is canceled while the server is waiting
+  for a SASL response. Reconnect before sending another command.
 
 ## MailKit 5.1.0 (2026-12-09)
 
