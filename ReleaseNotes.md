@@ -4,6 +4,9 @@
 
 ### Offline IMAP preview
 
+`OfflineImapAccount.TryGetCachedSummaryKeys` adds indexed From, Subject, Size and Importance
+ordering to the deferred SQLite cache. These four indexes are built in one pass on first use.
+
 `OfflineImapAccount.GetCachedArrivalKeys` returns cached membership keys in received-date
 order. Deferred SQLite caches build the date index on first use and maintain it on subsequent writes.
 

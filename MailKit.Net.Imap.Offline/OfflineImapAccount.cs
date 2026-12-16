@@ -939,6 +939,64 @@ namespace MailKit.Net.Imap.Offline {
 		}
 
 		/// <summary>
+		/// Tries to read displayable membership keys from the SQLite summary sort indexes without using the network.
+		/// </summary>
+		/// <remarks>
+		/// The first request builds all four indexes together; later requests apply only changed memberships.
+		/// Text compares ordinally without case. Equal values use ascending UID, then membership key, even
+		/// for descending order. If an optimistic journal or another metadata store requires a projected
+		/// scan, the caller must sort its projected summaries instead.
+		/// </remarks>
+		/// <param name="folderKey">The cached mailbox.</param>
+		/// <param name="field">Primary sort value.</param>
+		/// <param name="order">Ascending or descending primary order.</param>
+		/// <param name="excludeDeleted">Include only memberships known not to be deleted.</param>
+		/// <param name="importancePolicyId">Stable application identifier and version for the rank function. Change it when its semantics change; cached ranks are rebuilt.</param>
+		/// <param name="rankImportance">Deterministic rank for cached headers, which may be null. Called during indexing; must not access the account.</param>
+		/// <param name="keys">Detached local membership keys on success; empty if an indexed view is unavailable.</param>
+		/// <param name="cancellationToken">Cancels the local build, refresh or read.</param>
+		/// <returns>True when the index represents the current view, including when that view is empty.</returns>
+		/// <exception cref="ArgumentOutOfRangeException">The field or direction is unsupported.</exception>
+		/// <exception cref="ArgumentException">No importance policy identifier was provided.</exception>
+		/// <exception cref="ArgumentNullException">No rank function was provided.</exception>
+		/// <exception cref="KeyNotFoundException">The mailbox is not in the indexed cache.</exception>
+		/// <exception cref="ObjectDisposedException">The account was disposed.</exception>
+		/// <exception cref="OperationCanceledException">The operation was canceled.</exception>
+		public bool TryGetCachedSummaryKeys (Guid folderKey, OfflineImapSummaryOrder field, SortOrder order,
+			bool excludeDeleted, string importancePolicyId, Func<MimeKit.HeaderList?, int> rankImportance, out Guid[] keys, CancellationToken cancellationToken = default)
+		{
+			if (field < OfflineImapSummaryOrder.From || field > OfflineImapSummaryOrder.Importance)
+				throw new ArgumentOutOfRangeException (nameof (field));
+
+			if (string.IsNullOrWhiteSpace (importancePolicyId))
+				throw new ArgumentException ("An importance policy identifier is required.", nameof (importancePolicyId));
+
+			if (rankImportance == null)
+				throw new ArgumentNullException (nameof (rankImportance));
+
+			if (order != SortOrder.Ascending && order != SortOrder.Descending)
+				throw new ArgumentOutOfRangeException (nameof (order));
+
+			lock (loadLock) {
+				ThrowIfDisposed ();
+
+				cancellationToken.ThrowIfCancellationRequested ();
+
+				if (pageStore == null || journalView != null) {
+					keys = Array.Empty<Guid> ();
+					return false;
+				}
+
+				if (pageStore.FindFolder (folderKey) == null)
+					throw new KeyNotFoundException ("Unknown mailbox.");
+
+				keys = pageStore.GetSummaryOrderKeys (folderKey, field, order == SortOrder.Descending, excludeDeleted, deferredEdits, importancePolicyId, rankImportance, cancellationToken);
+
+				return true;
+			}
+		}
+
+		/// <summary>
 		/// Read a page of cached summaries in mailbox index order without materializing the rest of the folder.
 		/// </summary>
 		/// <remarks>

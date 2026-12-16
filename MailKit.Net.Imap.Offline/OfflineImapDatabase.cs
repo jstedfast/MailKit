@@ -38,7 +38,7 @@ using Microsoft.Data.Sqlite;
 using MailKit.Search;
 
 namespace MailKit.Net.Imap.Offline {
-	sealed class OfflineImapDatabase : IOfflineImapMetadataStore
+	sealed partial class OfflineImapDatabase : IOfflineImapMetadataStore
 	{
 		const string Members = " FROM page_members WHERE folder=$folder";
 		const string FolderName = "hex(json_extract(payload,'$.FullName'))";
@@ -233,6 +233,11 @@ namespace MailKit.Net.Imap.Offline {
 			if (artifacts != 0)
 				throw new InvalidDataException ("The cached arrival index is incomplete. Preserve this directory for recovery.");
 
+			WithMappedReads (command, CreateArrivalIndex);
+		}
+
+		static void WithMappedReads (SqliteCommand command, Action<SqliteCommand> build)
+		{
 			// A full payload scan otherwise issues a separate file read for every SQLite
 			// page. Map the existing file during the one-time build, not for normal use.
 			command.CommandText = "PRAGMA mmap_size";
@@ -245,7 +250,7 @@ namespace MailKit.Net.Imap.Offline {
 					command.ExecuteNonQuery ();
 				}
 
-				CreateArrivalIndex (command);
+				build (command);
 			} finally {
 				command.Transaction = null;
 				command.CommandText = "PRAGMA mmap_size=" + previous.ToString (CultureInfo.InvariantCulture);

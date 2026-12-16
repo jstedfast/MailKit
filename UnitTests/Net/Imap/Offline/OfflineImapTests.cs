@@ -994,6 +994,66 @@ namespace UnitTests.Net.Imap.Offline {
 		}
 
 		[Test]
+		public void TestCachedSummaryOrdersAfterLegacyWrites ()
+		{
+			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
+			var folder = Guid.NewGuid ();
+
+			try {
+				SeedDeferredInbox (directory, folder, 4, null);
+				using var db = new SqliteConnection (new SqliteConnectionStringBuilder { DataSource = Path.Combine (directory, "account.db"), Pooling = false }.ToString ());
+				db.Open ();
+				using var command = db.CreateCommand ();
+				command.CommandText = @"UPDATE entries SET payload=json_set(payload,'$.Envelope',$env,'$.Size',$size,
+					'$.KnownFlags',$known,'$.HeaderValues',json_object('X-PRIORITY',json_array($priority)))
+					WHERE kind=1 AND json_extract(payload,'$.Uid')=$uid";
+				for (int uid = 1; uid <= 4; uid++) {
+					string sender = uid == 1 ? "\u00e4" : uid == 2 ? "\u00c4" : "z";
+					var envelope = new Envelope { Subject = uid == 1 ? "Re: \u00c4" : sender };
+					envelope.From.Add (new MimeKit.MailboxAddress ("Name", sender + "@example.org"));
+					command.Parameters.Clear ();
+					command.Parameters.AddWithValue ("$env", uid == 4 ? "invalid" : envelope.ToString ());
+					command.Parameters.AddWithValue ("$uid", uid);
+					command.Parameters.AddWithValue ("$size", uid == 3 ? 0 : 100);
+					command.Parameters.AddWithValue ("$known", uid == 2 ? 0 : (int) MessageFlags.Deleted);
+					command.Parameters.AddWithValue ("$priority", uid == 3 ? "1 (high)" : "5");
+					command.ExecuteNonQuery ();
+				}
+
+				Guid[] keys;
+				Func<MimeKit.HeaderList, int> rank = headers => headers?["X-Priority"] == "1 (high)" ? 1 : 0;
+				using (var account = new OfflineImapAccount (directory, "test", true)) {
+					keys = account.GetSummaries (folder, 0, 4, SortOrder.Ascending).Select (m => m.Key).ToArray ();
+					foreach (OfflineImapSummaryOrder field in Enum.GetValues (typeof (OfflineImapSummaryOrder))) {
+						bool importance = field == OfflineImapSummaryOrder.Importance;
+						Assert.That (account.TryGetCachedSummaryKeys (folder, field, SortOrder.Ascending, false, "test.v1", rank, out var asc), Is.True);
+						Assert.That (asc, Is.EqualTo (importance ? new[] { keys[0], keys[1], keys[2] } : new[] { keys[2], keys[0], keys[1] }), field.ToString ());
+						Assert.That (account.TryGetCachedSummaryKeys (folder, field, SortOrder.Descending, false, "test.v1", rank, out var desc), Is.True);
+						Assert.That (desc, Is.EqualTo (importance ? new[] { keys[2], keys[0], keys[1] } : new[] { keys[0], keys[1], keys[2] }), field.ToString ());
+					}
+				}
+
+				// A connection without the application collation can update or remove rows.
+				command.CommandText = @"INSERT OR REPLACE INTO entries SELECT kind,key,json_set(payload,'$.Size',200)
+					FROM entries WHERE kind=1 AND json_extract(payload,'$.Uid')=3;
+					DELETE FROM entries WHERE kind=1 AND json_extract(payload,'$.Uid')=1;";
+				command.ExecuteNonQuery ();
+				using var reopened = new OfflineImapAccount (directory, "test", true);
+				Assert.That (reopened.TryGetCachedSummaryKeys (folder, OfflineImapSummaryOrder.Size, SortOrder.Ascending, false, "test.v1", rank, out var changed), Is.True);
+				Assert.That (changed, Is.EqualTo (new[] { keys[1], keys[2] }));
+				Assert.That (reopened.TryGetCachedSummaryKeys (folder, OfflineImapSummaryOrder.Size, SortOrder.Ascending, true, "test.v1", rank, out var visible), Is.True);
+				Assert.That (visible, Is.EqualTo (new[] { keys[2] }));
+				reopened.QueueAddFlags (keys[2], MessageFlags.Deleted);
+				Assert.That (reopened.TryGetCachedSummaryKeys (folder, OfflineImapSummaryOrder.Size, SortOrder.Ascending, true, "test.v1", rank, out var projected), Is.True);
+				Assert.That (projected, Is.Empty);
+				Assert.That (reopened.TryGetCachedSummaryKeys (folder, OfflineImapSummaryOrder.Importance, SortOrder.Ascending, false, "test.v2", h => -rank (h), out var ranked), Is.True);
+				Assert.That (ranked, Is.EqualTo (new[] { keys[2], keys[1] }));
+			} finally {
+				Directory.Delete (directory, true);
+			}
+		}
+
+		[Test]
 		public void TestCachedArrivalOrder ()
 		{
 			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
