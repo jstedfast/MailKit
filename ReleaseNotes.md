@@ -1,15 +1,26 @@
 # Release Notes
 
-## Unreleased
+## MailKit 5.1.1 (2026-12-16)
 
 ### Security
 
-* HTTPS proxy connections now validate the TLS certificate against the proxy hostname,
-  not the tunnel destination. The `CONNECT` request still names the destination.
+* HTTPS proxy connections now use the proxy hostname for TLS server name indication (SNI)
+  and certificate validation. Previously, a certificate valid only for the tunnel destination
+  could be accepted for the proxy. The `CONNECT` request still names the destination.
 * SCRAM authentication rejects server iteration counts above 2,000,000 with a
-  `SaslException` (`InvalidChallenge`) before deriving the salted password.
+  `SaslException` (`InvalidChallenge`) before deriving the salted password. Cancellation
+  is also honored during derivation rather than waiting for all iterations to finish.
 * SMTP now disconnects if authentication is canceled while the server is waiting
   for a SASL response. Reconnect before sending another command.
+
+### Proxy fixes
+
+* `WebProxyClient.ConnectAsync` now honors proxy bypass rules and connects directly
+  when the target is exempt, matching `Connect` ([#2044](https://github.com/jstedfast/MailKit/pull/2044)).
+* HTTP and HTTPS proxies now receive bracketed IPv6 destination addresses in both
+  the `CONNECT` request target and the `Host` header ([#2045](https://github.com/jstedfast/MailKit/pull/2045)).
+* `HttpsProxyClient.ConnectAsync` now reads the proxy response headers asynchronously,
+  honors cancellation during the read, and stops reading if the proxy closes the connection.
 
 ## MailKit 5.1.0 (2026-12-09)
 
