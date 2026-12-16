@@ -862,6 +862,27 @@ namespace MailKit.Net.Imap.Offline {
 			return GetSummaries (folderKey, 0, int.MaxValue, SortOrder.Ascending);
 		}
 
+		/// <summary>
+		/// Gets a durable token for validating previously observed envelope coverage.
+		/// </summary>
+		/// <remarks>
+		/// Compare tokens only for the same folder and UIDVALIDITY. Adding envelopes does not invalidate
+		/// earlier observations; losing coverage or remapping memberships can invalidate the token.
+		/// </remarks>
+		/// <param name="folderKey">The local mailbox key.</param>
+		/// <returns>An opaque token, or null when durable coverage cannot be established.</returns>
+		/// <exception cref="ObjectDisposedException">The account was disposed.</exception>
+		/// <exception cref="Microsoft.Data.Sqlite.SqliteException">The cache could not persist the token.</exception>
+		public Guid? GetEnvelopeCoverageToken (Guid folderKey)
+		{
+			lock (loadLock) {
+				ThrowIfDisposed ();
+
+				return database is OfflineImapDatabase store && hiddenMessages.Count == 0 && deferredEdits.Count == 0 ?
+					store.GetEnvelopeCoverageToken (folderKey) : (Guid?) null;
+			}
+		}
+
 		/// <summary>Count cached server memberships with a message envelope in the specified folder.</summary>
 		/// <remarks>This measures summary coverage, not downloaded message bodies. Pending appends without a server UID are excluded.</remarks>
 		/// <param name="folderKey">The local mailbox key.</param>

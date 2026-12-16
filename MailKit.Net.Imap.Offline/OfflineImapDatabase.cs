@@ -220,6 +220,35 @@ namespace MailKit.Net.Imap.Offline {
 			return Convert.ToInt32 (cmd.ExecuteScalar ());
 		}
 
+		internal Guid GetEnvelopeCoverageToken (Guid folder)
+		{
+			using var transaction = connection.BeginTransaction ();
+			using var cmd = connection.CreateCommand ();
+			cmd.Transaction = transaction;
+
+			// Invalidate in the writer's transaction, including writes by older library versions.
+			// REPLACE on page_members can change the UID without a DELETE trigger firing.
+			cmd.CommandText = @"CREATE TABLE IF NOT EXISTS envelope_epochs(folder TEXT PRIMARY KEY, token BLOB NOT NULL) WITHOUT ROWID;
+				CREATE TRIGGER IF NOT EXISTS envelope_epoch_loss AFTER DELETE ON summary_keys BEGIN
+					DELETE FROM envelope_epochs WHERE folder=old.folder; END;
+				CREATE TRIGGER IF NOT EXISTS envelope_epoch_remove AFTER DELETE ON page_members BEGIN
+					DELETE FROM envelope_epochs WHERE folder=old.folder; END;
+				CREATE TRIGGER IF NOT EXISTS envelope_epoch_rebind BEFORE INSERT ON page_members BEGIN
+					DELETE FROM envelope_epochs WHERE folder=(SELECT folder FROM page_members WHERE key=new.key
+						AND (folder<>new.folder OR uid<>new.uid)); END;
+				INSERT OR IGNORE INTO envelope_epochs VALUES ($folder,randomblob(16));";
+			cmd.Parameters.AddWithValue ("$folder", folder.ToString ("D"));
+			cmd.ExecuteNonQuery ();
+
+			cmd.CommandText = "SELECT token FROM envelope_epochs WHERE folder=$folder";
+
+			var token = new Guid ((byte[]) cmd.ExecuteScalar ()!);
+
+			transaction.Commit ();
+
+			return token;
+		}
+
 		void EnsureArrivalIndex (SqliteCommand command)
 		{
 			command.CommandText = @"SELECT count(*) FROM sqlite_master WHERE (type='table' AND name='arrival_members')
