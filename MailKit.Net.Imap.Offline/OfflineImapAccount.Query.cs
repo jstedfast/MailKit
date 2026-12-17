@@ -36,6 +36,64 @@ namespace MailKit.Net.Imap.Offline {
 	public partial class OfflineImapAccount
 	{
 		/// <summary>
+		/// Collect the cached server UIDs of a mailbox generation, excluding local-only memberships.
+		/// </summary>
+		/// <remarks>
+		/// SQLite reads only the membership index and releases the cache lock between pages.
+		/// Concurrent additions may be omitted. To reconcile removals, collect candidates before
+		/// asking the server which UIDs are present.
+		/// </remarks>
+		/// <param name="folderKey">Local mailbox key.</param>
+		/// <param name="uidValidity">Expected nonzero mailbox generation.</param>
+		/// <param name="cancellationToken">Cancels collection without changing the cache.</param>
+		/// <returns>Generation-qualified UIDs in ascending order.</returns>
+		/// <exception cref="ArgumentException">The mailbox key is empty or the generation is zero.</exception>
+		/// <exception cref="KeyNotFoundException">The mailbox is unknown.</exception>
+		/// <exception cref="InvalidOperationException">The cached generation changed.</exception>
+		/// <exception cref="OperationCanceledException">Collection was canceled.</exception>
+		/// <exception cref="ObjectDisposedException">The account was disposed.</exception>
+		/// <exception cref="Microsoft.Data.Sqlite.SqliteException">The cache could not be read.</exception>
+		public UniqueIdSet GetCachedServerUids (Guid folderKey, uint uidValidity, CancellationToken cancellationToken = default)
+		{
+			RequiredKey (folderKey);
+
+			if (uidValidity == 0)
+				throw new ArgumentOutOfRangeException (nameof (uidValidity));
+
+			var ids = new UniqueIdSet (uidValidity, SortOrder.Ascending);
+			const int limit = 2048;
+			uint after = 0;
+
+			while (true) {
+				lock (loadLock) {
+					ThrowIfDisposed ();
+
+					cancellationToken.ThrowIfCancellationRequested ();
+
+					var store = database as OfflineImapDatabase;
+					var folder = store != null ? store.FindFolder (folderKey) ?? throw new KeyNotFoundException ("Unknown mailbox.") : GetQueryFolder (folderKey);
+
+					if (folder.UidValidity != uidValidity)
+						throw new FolderIdentityException ();
+
+					if (store == null) {
+						foreach (var item in state.Messages) {
+							cancellationToken.ThrowIfCancellationRequested ();
+
+							if (item.FolderKey == folderKey && item.Uid != 0)
+								ids.Add (new UniqueId (uidValidity, item.Uid));
+						}
+
+						return ids;
+					}
+
+					if (store.ReadServerUids (folderKey, uidValidity, ref after, ids, limit, cancellationToken) < limit)
+						return ids;
+				}
+			}
+		}
+
+		/// <summary>
 		/// Remove cached source memberships after a confirmed UID MOVE or expunge.
 		/// </summary>
 		/// <remarks>

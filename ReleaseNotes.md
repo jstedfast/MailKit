@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Offline IMAP accounts can enumerate cached server UIDs without loading
+  message summaries or locking the SQLite cache for a whole-folder scan.
+
 * A rejected IMAP SELECT or EXAMINE now closes the previously selected folder
   locally instead of leaving `IsOpen` true.
 

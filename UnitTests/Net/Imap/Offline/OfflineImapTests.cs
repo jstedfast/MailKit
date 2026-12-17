@@ -1090,6 +1090,26 @@ namespace UnitTests.Net.Imap.Offline {
 		}
 
 		[Test]
+		public void TestCachedServerUidsPagePastUnreadableSummaries ()
+		{
+			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
+			var folder = Guid.NewGuid ();
+
+			try {
+				SeedDeferredInbox (directory, folder, 2050, 1);
+				using var account = new OfflineImapAccount (directory, "test", true);
+				var ids = account.GetCachedServerUids (folder, 10);
+
+				Assert.That (ids.Select (uid => uid.Id), Is.EqualTo (Enumerable.Range (1, 2050).Select (i => (uint) i)));
+				Assert.That (ids.Validity, Is.EqualTo (10));
+				Assert.Catch<InvalidOperationException> (() => account.GetCachedServerUids (folder, 11));
+				Assert.Throws<OperationCanceledException> (() => account.GetCachedServerUids (folder, 10, new CancellationToken (true)));
+			} finally {
+				Directory.Delete (directory, true);
+			}
+		}
+
+		[Test]
 		public void TestSeedMessageUidsWithPendingEdit ()
 		{
 			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
