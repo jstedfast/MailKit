@@ -1011,6 +1011,7 @@ namespace UnitTests.Net.Imap.Offline {
 					string sender = uid == 1 ? "\u00e4" : uid == 2 ? "\u00c4" : "z";
 					var envelope = new Envelope { Subject = uid == 1 ? "Re: \u00c4" : sender };
 					envelope.From.Add (new MimeKit.MailboxAddress ("Name", sender + "@example.org"));
+					envelope.To.Add (new MimeKit.MailboxAddress ("Recipient", (uid == 3 ? "z" : "a") + "@example.org"));
 					command.Parameters.Clear ();
 					command.Parameters.AddWithValue ("$env", uid == 4 ? "invalid" : envelope.ToString ());
 					command.Parameters.AddWithValue ("$uid", uid);
@@ -1025,11 +1026,11 @@ namespace UnitTests.Net.Imap.Offline {
 				using (var account = new OfflineImapAccount (directory, "test", true)) {
 					keys = account.GetSummaries (folder, 0, 4, SortOrder.Ascending).Select (m => m.Key).ToArray ();
 					foreach (OfflineImapSummaryOrder field in Enum.GetValues (typeof (OfflineImapSummaryOrder))) {
-						bool importance = field == OfflineImapSummaryOrder.Importance;
+						bool thirdLast = field == OfflineImapSummaryOrder.Importance || field == OfflineImapSummaryOrder.To;
 						Assert.That (account.TryGetCachedSummaryKeys (folder, field, SortOrder.Ascending, false, "test.v1", rank, out var asc), Is.True);
-						Assert.That (asc, Is.EqualTo (importance ? new[] { keys[0], keys[1], keys[2] } : new[] { keys[2], keys[0], keys[1] }), field.ToString ());
+						Assert.That (asc, Is.EqualTo (thirdLast ? new[] { keys[0], keys[1], keys[2] } : new[] { keys[2], keys[0], keys[1] }), field.ToString ());
 						Assert.That (account.TryGetCachedSummaryKeys (folder, field, SortOrder.Descending, false, "test.v1", rank, out var desc), Is.True);
-						Assert.That (desc, Is.EqualTo (importance ? new[] { keys[2], keys[0], keys[1] } : new[] { keys[0], keys[1], keys[2] }), field.ToString ());
+						Assert.That (desc, Is.EqualTo (thirdLast ? new[] { keys[2], keys[0], keys[1] } : new[] { keys[0], keys[1], keys[2] }), field.ToString ());
 					}
 				}
 
@@ -1041,6 +1042,8 @@ namespace UnitTests.Net.Imap.Offline {
 				using var reopened = new OfflineImapAccount (directory, "test", true);
 				Assert.That (reopened.TryGetCachedSummaryKeys (folder, OfflineImapSummaryOrder.Size, SortOrder.Ascending, false, "test.v1", rank, out var changed), Is.True);
 				Assert.That (changed, Is.EqualTo (new[] { keys[1], keys[2] }));
+				Assert.That (reopened.TryGetCachedSummaryKeys (folder, OfflineImapSummaryOrder.To, SortOrder.Ascending, false, "test.v1", rank, out var recipients), Is.True);
+				Assert.That (recipients, Is.EqualTo (new[] { keys[1], keys[2] }));
 				Assert.That (reopened.TryGetCachedSummaryKeys (folder, OfflineImapSummaryOrder.Size, SortOrder.Ascending, true, "test.v1", rank, out var visible), Is.True);
 				Assert.That (visible, Is.EqualTo (new[] { keys[2] }));
 				reopened.QueueAddFlags (keys[2], MessageFlags.Deleted);
@@ -1053,8 +1056,9 @@ namespace UnitTests.Net.Imap.Offline {
 			}
 		}
 
-		[Test]
-		public void TestCachedArrivalOrder ()
+		[TestCase (false)]
+		[TestCase (true)]
+		public void TestCachedArrivalOrder (bool legacy)
 		{
 			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
 			var folder = Guid.NewGuid ();
@@ -1064,6 +1068,10 @@ namespace UnitTests.Net.Imap.Offline {
 				using var db = new SqliteConnection (new SqliteConnectionStringBuilder { DataSource = Path.Combine (directory, "account.db"), Pooling = false }.ToString ());
 				db.Open ();
 				using var command = db.CreateCommand ();
+				if (legacy) {
+					command.CommandText = "DROP TRIGGER arrival_insert; DROP TRIGGER arrival_update; DROP TRIGGER arrival_delete; DROP TABLE arrival_members";
+					command.ExecuteNonQuery ();
+				}
 				command.CommandText = @"UPDATE entries SET payload=json_set(payload,'$.InternalDate',CASE json_extract(payload,'$.Uid')
 					WHEN 1 THEN '2025-01-02T03:04:05.0000002+00:00'
 					WHEN 2 THEN '2025-01-01T22:04:05.0000001-05:00'
@@ -1076,13 +1084,22 @@ namespace UnitTests.Net.Imap.Offline {
 
 				using var account = new OfflineImapAccount (directory, "test", true);
 				var keys = account.GetSummaries (folder, 0, 5, SortOrder.Ascending).Select (m => m.Key).ToArray ();
+				Assert.That (account.GetIndexedInternalDates (folder, 10).Count, Is.EqualTo (legacy ? 0 : 3));
 				Assert.That (account.GetCachedArrivalKeys (folder, SortOrder.Ascending, false), Is.EqualTo (new[] { keys[3], keys[1], keys[2], keys[0] }));
+				var dates = account.GetIndexedInternalDates (folder, 10);
+				Assert.That (dates.Keys, Is.EquivalentTo (new uint[] { 1, 2, 3 }));
+				Assert.That (dates[2], Is.EqualTo (dates[3]));
+				Assert.That (dates[1] - dates[2], Is.EqualTo (TimeSpan.FromTicks (1)));
+				Assert.That (account.GetIndexedInternalDates (folder, 11), Is.Empty);
 				Assert.That (account.GetCachedArrivalKeys (folder, SortOrder.Descending, true), Is.EqualTo (new[] { keys[0], keys[1], keys[2] }));
 
 				command.CommandText = "UPDATE entries SET payload=json_remove(payload,'$.InternalDate') WHERE kind=1 AND json_extract(payload,'$.Uid')=1";
 				command.ExecuteNonQuery ();
 				Assert.That (account.GetCachedArrivalKeys (folder, SortOrder.Descending, true), Is.EqualTo (new[] { keys[1], keys[2], keys[0] }));
 				account.QueueAddFlags (keys[1], MessageFlags.Deleted);
+				// A pending flag edit must not deserialize unrelated message payloads to sort by date.
+				command.CommandText = "UPDATE entries SET payload=json_set(payload,'$.Size','unreadable') WHERE kind=1 AND json_extract(payload,'$.Uid')=3";
+				command.ExecuteNonQuery ();
 				Assert.That (account.GetCachedArrivalKeys (folder, SortOrder.Descending, true), Is.EqualTo (new[] { keys[2], keys[0] }));
 			} finally {
 				Directory.Delete (directory, true);

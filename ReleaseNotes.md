@@ -5,6 +5,14 @@
 * Fixed a `NullReferenceException` when a forced disconnect races with
   network stream cleanup, and preserved completion of pending socket I/O.
 
+* New offline IMAP caches maintain arrival order as messages synchronize,
+  rather than building the date index when the user first sorts a folder.
+
+* Offline IMAP accounts can reuse indexed internal dates for server UIDs
+  from the same mailbox generation without loading message summaries.
+
+* Cached IMAP summaries can now be sorted by their first To recipient.
+
 * Offline IMAP accounts can enumerate cached server UIDs without loading
   message summaries or locking the SQLite cache for a whole-folder scan.
 

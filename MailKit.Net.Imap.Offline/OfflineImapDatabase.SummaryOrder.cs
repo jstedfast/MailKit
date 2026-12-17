@@ -37,7 +37,7 @@ namespace MailKit.Net.Imap.Offline {
 	/// Primary summary value used to order cached memberships.
 	/// </summary>
 	/// <remarks>
-	/// The sort direction applies only to the selected value. From and Subject use an
+	/// The sort direction applies only to the selected value. From, To and Subject use an
 	/// ordinal, case-insensitive comparison. Equal values are ordered by ascending mailbox
 	/// UID, then by local membership key, even when the primary order is descending.
 	/// </remarks>
@@ -61,7 +61,12 @@ namespace MailKit.Net.Imap.Offline {
 		/// <summary>
 		/// The importance rank supplied by the application's header policy.
 		/// </summary>
-		Importance
+		Importance,
+
+		/// <summary>
+		/// The local part of the first To mailbox.
+		/// </summary>
+		To
 	}
 
 	sealed partial class OfflineImapDatabase
@@ -111,6 +116,7 @@ namespace MailKit.Net.Imap.Offline {
 		{
 			return field switch {
 				OfflineImapSummaryOrder.From => "sender",
+				OfflineImapSummaryOrder.To => "recipient",
 				OfflineImapSummaryOrder.Subject => "subject",
 				OfflineImapSummaryOrder.Size => "size",
 				OfflineImapSummaryOrder.Importance => "importance",
@@ -189,6 +195,50 @@ namespace MailKit.Net.Imap.Offline {
 			}
 		}
 
+		void RefreshRecipientOrder (SqliteCommand command, CancellationToken cancellationToken)
+		{
+			// Older cache clients write order_values using positional INSERTs. Keep its schema
+			// intact and track their replacements as well as ours in a companion index.
+			command.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recipient_dirty'";
+			bool first = command.ExecuteScalar () == null;
+
+			if (!first) {
+				command.CommandText = "SELECT 1 FROM recipient_dirty LIMIT 1";
+				if (command.ExecuteScalar () == null)
+					return;
+			}
+
+			connection.CreateFunction<string, string> ("imap_recipient", encoded =>
+				Envelope.TryParse (encoded, out var envelope) ? envelope?.To.Mailboxes.FirstOrDefault ()?.LocalPart ?? "" : "");
+			using var transaction = connection.BeginTransaction ();
+			command.Transaction = transaction;
+
+			if (first) {
+				command.CommandText = @"CREATE TABLE recipient_dirty(key TEXT PRIMARY KEY) WITHOUT ROWID;
+					CREATE TABLE recipient_values(key TEXT PRIMARY KEY,folder TEXT NOT NULL,uid INTEGER NOT NULL,
+						not_deleted INTEGER NOT NULL,recipient TEXT COLLATE IMAP_ORDINAL_IGNORE_CASE NOT NULL) WITHOUT ROWID;
+					CREATE TRIGGER recipient_insert AFTER INSERT ON order_values BEGIN
+						INSERT OR IGNORE INTO recipient_dirty VALUES(new.key); END;
+					CREATE TRIGGER recipient_delete AFTER DELETE ON order_values BEGIN
+						INSERT OR IGNORE INTO recipient_dirty VALUES(old.key); END;";
+				command.ExecuteNonQuery ();
+			} else {
+				command.CommandText = "DELETE FROM recipient_values WHERE key IN (SELECT key FROM recipient_dirty)";
+				command.ExecuteNonQuery ();
+			}
+
+			command.CommandText = @"INSERT INTO recipient_values SELECT v.key,v.folder,v.uid,v.not_deleted,
+				imap_recipient(json_extract(e.payload,'$.Envelope')) FROM " +
+				(first ? "order_values v" : "recipient_dirty d CROSS JOIN order_values v ON v.key=d.key") +
+				" CROSS JOIN entries e WHERE e.kind=1 AND e.key=v.key";
+			command.ExecuteNonQuery ();
+			command.CommandText = first ? "CREATE INDEX order_recipient ON recipient_values(folder,recipient,uid,key,not_deleted)" : "DELETE FROM recipient_dirty";
+			command.ExecuteNonQuery ();
+			cancellationToken.ThrowIfCancellationRequested ();
+			transaction.Commit ();
+			command.Transaction = null;
+		}
+
 		internal Guid[] GetSummaryOrderKeys (Guid folder, OfflineImapSummaryOrder field, bool descending, bool excludeDeleted,
 			Dictionary<Guid, OfflineImapMessage> edits, string policyId, Func<HeaderList?, int> rankImportance, CancellationToken cancellationToken)
 		{
@@ -250,8 +300,14 @@ namespace MailKit.Net.Imap.Offline {
 				}
 
 				bool projectFlags = excludeDeleted && edits.Count != 0;
+				string table = "order_values";
 
-				command.CommandText = "SELECT key,not_deleted FROM order_values WHERE folder=$folder" + (excludeDeleted && !projectFlags ? " AND not_deleted=1" : "") +
+				if (field == OfflineImapSummaryOrder.To) {
+					RefreshRecipientOrder (command, cancellationToken);
+					table = "recipient_values";
+				}
+
+				command.CommandText = "SELECT key,not_deleted FROM " + table + " WHERE folder=$folder" + (excludeDeleted && !projectFlags ? " AND not_deleted=1" : "") +
 					" ORDER BY " + OrderColumn (field) + (descending ? " DESC" : "") + ",uid,key";
 				command.Parameters.AddWithValue ("$folder", folder.ToString ("D"));
 
