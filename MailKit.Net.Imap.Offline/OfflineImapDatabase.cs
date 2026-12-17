@@ -1040,6 +1040,31 @@ namespace MailKit.Net.Imap.Offline {
 		}
 
 		/// <summary>
+		/// Append a bounded page of server UIDs from the membership index without reading message payloads.
+		/// </summary>
+		internal int ReadServerUids (Guid folder, uint validity, ref uint after, UniqueIdSet ids, int limit, CancellationToken cancellationToken)
+		{
+			using var command = connection.CreateCommand ();
+			command.CommandText = "SELECT uid" + Members + " AND uid>$after AND uid<=4294967295 ORDER BY uid LIMIT $limit";
+			command.Parameters.AddWithValue ("$folder", folder.ToString ("D"));
+			command.Parameters.AddWithValue ("$after", (long) after);
+			command.Parameters.AddWithValue ("$limit", limit);
+
+			using var reader = command.ExecuteReader ();
+			int count = 0;
+
+			while (reader.Read ()) {
+				cancellationToken.ThrowIfCancellationRequested ();
+
+				after = (uint) reader.GetInt64 (0);
+				ids.Add (new UniqueId (validity, after));
+				count++;
+			}
+
+			return count;
+		}
+
+		/// <summary>
 		/// Read the persisted server memberships of one folder, excluding local-only rows.
 		/// </summary>
 		internal List<OfflineImapMessage> ReadServerMessages (Guid folder, CancellationToken cancellationToken)

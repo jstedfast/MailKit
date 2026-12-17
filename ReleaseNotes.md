@@ -5,9 +5,13 @@
 * Fixed a `NullReferenceException` when a forced disconnect races with
   network stream cleanup, and preserved completion of pending socket I/O.
 
+* Offline IMAP accounts can enumerate cached server UIDs without loading
+  message summaries or locking the SQLite cache for a whole-folder scan.
+
 * Fixed a `NullReferenceException` when disposing an unconnected IMAP client
   with connection duration metrics enabled. Disposal after disconnect no
   longer records a second duration.
+
 * A rejected IMAP SELECT or EXAMINE now closes the previously selected folder
   locally instead of leaving `IsOpen` true.
 
