@@ -906,6 +906,35 @@ namespace MailKit.Net.Imap.Offline {
 		}
 
 		/// <summary>
+		/// Gets previously indexed IMAP internal dates by server UID without building an arrival index.
+		/// </summary>
+		/// <remarks>
+		/// Only use dates for UIDs still present in the server result. An absent index, an unknown
+		/// date, or a different UID generation supplies no date; fetch missing values from the server.
+		/// </remarks>
+		/// <param name="folderKey">Local mailbox key.</param>
+		/// <param name="uidValidity">UIDVALIDITY of the selected server mailbox.</param>
+		/// <param name="cancellationToken">Cancels reading the index.</param>
+		/// <returns>Known immutable arrival dates for the specified generation.</returns>
+		/// <exception cref="ArgumentOutOfRangeException">The UID validity is zero.</exception>
+		/// <exception cref="ObjectDisposedException">The account was disposed.</exception>
+		/// <exception cref="OperationCanceledException">The operation was canceled.</exception>
+		public IReadOnlyDictionary<uint, DateTimeOffset> GetIndexedInternalDates (Guid folderKey, uint uidValidity, CancellationToken cancellationToken = default)
+		{
+			RequiredKey (folderKey);
+			if (uidValidity == 0)
+				throw new ArgumentOutOfRangeException (nameof (uidValidity));
+
+			lock (loadLock) {
+				ThrowIfDisposed ();
+				cancellationToken.ThrowIfCancellationRequested ();
+
+				return database is OfflineImapDatabase store ? store.ReadIndexedInternalDates (folderKey, uidValidity, cancellationToken) :
+					new Dictionary<uint, DateTimeOffset> ();
+			}
+		}
+
+		/// <summary>
 		/// Gets membership keys with cached envelopes in IMAP arrival (internal date) order.
 		/// </summary>
 		/// <remarks>
@@ -931,11 +960,11 @@ namespace MailKit.Net.Imap.Offline {
 
 				cancellationToken.ThrowIfCancellationRequested ();
 
-				if (pageStore != null && journalView == null && (!excludeDeleted || deferredEdits.Count == 0)) {
+				if (pageStore != null && journalView == null) {
 					if (pageStore.FindFolder (folderKey) == null)
 						throw new KeyNotFoundException ("Unknown mailbox.");
 
-					return pageStore.GetArrivalKeys (folderKey, order, excludeDeleted, cancellationToken);
+					return pageStore.GetArrivalKeys (folderKey, order, excludeDeleted, deferredEdits, cancellationToken);
 				}
 			}
 
@@ -986,7 +1015,7 @@ namespace MailKit.Net.Imap.Offline {
 		public bool TryGetCachedSummaryKeys (Guid folderKey, OfflineImapSummaryOrder field, SortOrder order,
 			bool excludeDeleted, string importancePolicyId, Func<MimeKit.HeaderList?, int> rankImportance, out Guid[] keys, CancellationToken cancellationToken = default)
 		{
-			if (field < OfflineImapSummaryOrder.From || field > OfflineImapSummaryOrder.Importance)
+			if (field < OfflineImapSummaryOrder.From || field > OfflineImapSummaryOrder.To)
 				throw new ArgumentOutOfRangeException (nameof (field));
 
 			if (string.IsNullOrWhiteSpace (importancePolicyId))

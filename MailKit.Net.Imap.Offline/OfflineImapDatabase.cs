@@ -126,6 +126,7 @@ namespace MailKit.Net.Imap.Offline {
 
 				CreatePageIndex (command);
 				CreateCoverageIndex (command);
+				CreateArrivalIndex (command);
 
 				command.CommandText = "CREATE TABLE summary_policies (folder TEXT PRIMARY KEY, items INTEGER NOT NULL, previews INTEGER NOT NULL, headers TEXT NOT NULL) WITHOUT ROWID";
 				command.ExecuteNonQuery ();
@@ -262,7 +263,12 @@ namespace MailKit.Net.Imap.Offline {
 			if (artifacts != 0)
 				throw new InvalidDataException ("The cached arrival index is incomplete. Preserve this directory for recovery.");
 
-			WithMappedReads (command, CreateArrivalIndex);
+			WithMappedReads (command, cmd => {
+				using var transaction = connection.BeginTransaction ();
+				cmd.Transaction = transaction;
+				CreateArrivalIndex (cmd);
+				transaction.Commit ();
+			});
 		}
 
 		static void WithMappedReads (SqliteCommand command, Action<SqliteCommand> build)
@@ -287,7 +293,7 @@ namespace MailKit.Net.Imap.Offline {
 			}
 		}
 
-		void CreateArrivalIndex (SqliteCommand command)
+		static void CreateArrivalIndex (SqliteCommand command)
 		{
 			// SQLite rounds fractional seconds. Normalize only the whole seconds to UTC,
 			// then append the original ISO fraction so two adjacent ticks remain distinct.
@@ -306,8 +312,6 @@ namespace MailKit.Net.Imap.Offline {
 
 			// A separate narrow table avoids SQLite seeking into the large WITHOUT ROWID
 			// payload table for every key (even when using an expression index).
-			using var transaction = connection.BeginTransaction ();
-			command.Transaction = transaction;
 			command.CommandText = @"CREATE TABLE arrival_members(folder TEXT NOT NULL,arrival TEXT NOT NULL,uid INTEGER NOT NULL,
 					key TEXT PRIMARY KEY,not_deleted INTEGER NOT NULL) WITHOUT ROWID;
 				CREATE TRIGGER arrival_insert AFTER INSERT ON entries WHEN new.kind=1 BEGIN
@@ -316,10 +320,35 @@ namespace MailKit.Net.Imap.Offline {
 				CREATE TRIGGER arrival_update AFTER UPDATE ON entries WHEN old.kind=1 OR new.kind=1 BEGIN " + remove + put + " END;" +
 				projection + "); CREATE INDEX arrival_order ON arrival_members(folder,arrival,uid,key,not_deleted);";
 			command.ExecuteNonQuery ();
-			transaction.Commit ();
 		}
 
-		internal Guid[] GetArrivalKeys (Guid folder, SortOrder order, bool excludeDeleted, CancellationToken cancellationToken)
+		internal Dictionary<uint, DateTimeOffset> ReadIndexedInternalDates (Guid folder, uint validity, CancellationToken cancellationToken)
+		{
+			using var command = connection.CreateCommand ();
+			var dates = new Dictionary<uint, DateTimeOffset> ();
+
+			// This is an optimization for a server query, not a reason to build a new index.
+			command.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='arrival_members'";
+			if (command.ExecuteScalar () == null)
+				return dates;
+
+			command.CommandText = @"SELECT uid,arrival FROM arrival_members WHERE folder=$folder AND uid>0
+				AND arrival>'0001-01-01 00:00:00' AND
+				(SELECT json_extract(payload,'$.UidValidity') FROM entries WHERE kind=0 AND key=$key)=$validity";
+			command.Parameters.AddWithValue ("$folder", folder.ToString ("D"));
+			command.Parameters.AddWithValue ("$key", folder.ToString ("N"));
+			command.Parameters.AddWithValue ("$validity", (long) validity);
+
+			using var reader = command.ExecuteReader ();
+			while (reader.Read ()) {
+				cancellationToken.ThrowIfCancellationRequested ();
+				dates.Add ((uint) reader.GetInt64 (0), DateTimeOffset.Parse (reader.GetString (1), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal));
+			}
+
+			return dates;
+		}
+
+		internal Guid[] GetArrivalKeys (Guid folder, SortOrder order, bool excludeDeleted, Dictionary<Guid, OfflineImapMessage> edits, CancellationToken cancellationToken)
 		{
 			using var command = connection.CreateCommand ();
 			var keys = new List<Guid> ();
@@ -333,7 +362,8 @@ namespace MailKit.Net.Imap.Offline {
 
 				cancellationToken.ThrowIfCancellationRequested ();
 
-				command.CommandText = "SELECT key FROM arrival_members WHERE folder=$folder" + (excludeDeleted ? " AND not_deleted=1" : "") +
+				bool projectFlags = excludeDeleted && edits.Count != 0;
+				command.CommandText = "SELECT key,not_deleted FROM arrival_members WHERE folder=$folder" + (excludeDeleted && !projectFlags ? " AND not_deleted=1" : "") +
 					" ORDER BY arrival" + (order == SortOrder.Descending ? " DESC" : "") + ",uid,key";
 				command.Parameters.AddWithValue ("$folder", folder.ToString ("D"));
 
@@ -341,7 +371,10 @@ namespace MailKit.Net.Imap.Offline {
 
 				while (reader.Read ()) {
 					cancellationToken.ThrowIfCancellationRequested ();
-					keys.Add (Guid.ParseExact (reader.GetString (0), "N"));
+					var key = Guid.ParseExact (reader.GetString (0), "N");
+
+					if (!projectFlags || (edits.TryGetValue (key, out var item) ? KnownNotDeleted (item) : reader.GetBoolean (1)))
+						keys.Add (key);
 				}
 			} catch (SqliteException ex) when (ex.SqliteErrorCode == 9 && cancellationToken.IsCancellationRequested) {
 				throw new OperationCanceledException ("The cached arrival query was canceled.", ex, cancellationToken);
