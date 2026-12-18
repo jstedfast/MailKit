@@ -182,6 +182,8 @@
     <None Include="Examples\InlinePGPExample.txt" />
     <Content Include="css\presentationStyle.css" />
     <Content Include="icons\favicon.ico" />
+    <Content Include="scripts\clipboard.min.js" />
+    <Content Include="scripts\clipboard.LICENSE.txt" />
     <Content Include="scripts\themeSwitcher.js" />
   </ItemGroup>
   <ItemGroup>
