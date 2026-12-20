@@ -3460,6 +3460,72 @@ namespace UnitTests.Net.Imap.Offline {
 			Add (commands, "UID SEARCH ALL", "* SEARCH\r\n");
 		}
 
+		[TestCase ("expunged")]
+		[TestCase ("present")]
+		[TestCase ("replaced")]
+		public async Task TestReplayFlagChangesAfterSourceRemovalAsync (string outcome)
+		{
+			var commands = CreateCommands ();
+			Add (commands, ListCommand, Inbox);
+			Add (commands, "EXAMINE INBOX", SelectResponse (10, 3, 0));
+
+			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
+			var uids = new[] { new UniqueId (10, 1), new UniqueId (10, 2), new UniqueId (10, 3) };
+
+			try {
+				IList<Guid> keys;
+				using (var client = new ImapClient { TagPrefix = 'A' })
+				using (var account = new OfflineImapAccount (directory, "test", true)) {
+					await ConnectAsync (client, commands, false, false);
+					await account.DiscoverFoldersAsync (client);
+					var folder = account.GetFolders ().Single ().Key;
+					var remote = await account.OpenReadOnlyFolderAsync (client, folder);
+
+					keys = account.SeedMessageUids (folder, remote.UidValidity, uids);
+					account.QueueFlagDelta (keys, StoreAction.Add, MessageFlags.Seen);
+					account.RemoveExpungedUids (folder, uids.Take (2).ToArray ());
+
+					// General replay leaves a durable conflict at the head, as did older flag replay.
+					await account.ReplayAsync (client);
+					Assert.That (account.GetSnapshot ().Operations[0].Status, Is.EqualTo (OfflineImapOperationStatus.Conflict));
+				}
+
+				commands = CreateCommands ();
+				Add (commands, "EXAMINE INBOX", SelectResponse (outcome == "replaced" ? 11u : 10u, 1, 0));
+				if (outcome != "replaced")
+					Add (commands, "UID FETCH 1 (UID FLAGS)", outcome == "present" ? "* 1 FETCH (UID 1 FLAGS ())\r\n" : "");
+				if (outcome == "expunged") {
+					Add (commands, "EXAMINE INBOX", SelectResponse (10, 1, 0));
+					Add (commands, "UID FETCH 2 (UID FLAGS)", "");
+					Add (commands, "SELECT INBOX", SelectResponse (10, 1, 0) + "* OK [PERMANENTFLAGS (\\Seen)] flags\r\n", "OK [READ-WRITE] selected");
+					Add (commands, "UID STORE 3 +FLAGS.SILENT (\\Seen)", "");
+				}
+
+				using var retry = new ImapClient { TagPrefix = 'A' };
+				await ConnectAsync (retry, commands, false, false);
+				int confirmed = 0;
+				using (var reopened = new OfflineImapAccount (directory, "test", true)) {
+					int rejected = await reopened.ReplayFlagChangesAsync (retry, folder => {
+						confirmed++;
+						return Task.CompletedTask;
+					}, CancellationToken.None);
+
+					Assert.That (rejected, Is.Zero);
+					Assert.That (confirmed, Is.EqualTo (outcome == "expunged" ? 1 : 0));
+				}
+
+				using var saved = new OfflineImapAccount (directory, "test", true);
+				if (outcome == "expunged") {
+					Assert.That (saved.HasJournalEntries, Is.False);
+					Assert.That (saved.GetCachedMembership (keys[2]).IsSeen, Is.True);
+				} else {
+					Assert.That (saved.GetSnapshot ().Operations.Select (op => op.MessageKey), Is.EqualTo (keys));
+				}
+			} finally {
+				Directory.Delete (directory, true);
+			}
+		}
+
 		[TestCase ("partial")]
 		[TestCase ("rejected")]
 		[TestCase ("unverified")]

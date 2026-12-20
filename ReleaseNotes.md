@@ -5,6 +5,9 @@
 * Fixed a `NullReferenceException` when a forced disconnect races with
   network stream cleanup, and preserved completion of pending socket I/O.
 
+* Offline IMAP flag replay no longer blocks later edits when the server
+  confirms that a missing cached message was expunged from its mailbox.
+
 * New offline IMAP caches maintain arrival order as messages synchronize,
   rather than building the date index when the user first sorts a folder.
 

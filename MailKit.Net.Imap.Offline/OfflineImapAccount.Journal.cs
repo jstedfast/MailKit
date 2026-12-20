@@ -1903,7 +1903,9 @@ namespace MailKit.Net.Imap.Offline {
 		/// <remarks>
 		/// A read-only selection discards pending deltas for that mailbox generation without
 		/// changing the cached baseline. An interrupted STORE is checked against the server
-		/// before retry. Other operation kinds and unresolved conflicts remain at the head;
+		/// before retry. A missing cached target is skipped only if the server confirms
+		/// its UID is absent from the original mailbox generation. Other operation kinds
+		/// and unresolved conflicts remain at the head;
 		/// check <see cref="HasJournalEntries"/> before reporting synchronization complete.
 		/// </remarks>
 		/// <param name="client">An authenticated connection to the same account.</param>
@@ -1940,6 +1942,7 @@ namespace MailKit.Net.Imap.Offline {
 		/// locally. It may read mailbox status on the supplied session but must not reenter
 		/// journal operations. Its failure does not undo an acknowledged STORE. A denied
 		/// or uncertain change is not reported until its effect has been verified.
+		/// A missing cached target verified absent on the server is skipped without a callback.
 		/// </remarks>
 		/// <param name="client">Authenticated client for this cache.</param>
 		/// <param name="batchConfirmed">Callback receiving the mailbox of a confirmed flag batch.</param>
@@ -1962,7 +1965,8 @@ namespace MailKit.Net.Imap.Offline {
 		/// <remarks>
 		/// The yield check runs between batches, outside any in-flight STORE. If it returns true,
 		/// replay returns normally and remaining edits stay queued. Start foreground cache or IMAP
-		/// work only after this task returns, not from either callback.
+		/// work only after this task returns, not from either callback. A missing cached
+		/// target verified absent on the server is skipped without a confirmation callback.
 		/// </remarks>
 		/// <param name="client">Authenticated client for this cache.</param>
 		/// <param name="batchConfirmed">Observer of each durably confirmed batch.</param>
@@ -2005,12 +2009,40 @@ namespace MailKit.Net.Imap.Offline {
 			return batch.Length;
 		}
 
-		async Task VerifyFlagDeltaAsync (ImapClient client, OfflineImapOperation head, CancellationToken cancellationToken, Action<IMailFolder>? confirmed)
+		bool IsMissingFlagTarget (OfflineImapOperation head)
 		{
-			CheckReplayIdentity (head);
+			if (head.ExpectedUid == 0 || head.ExpectedValidity == 0 || head.FolderKey == Guid.Empty || head.MessageKey == Guid.Empty)
+				return false;
+
+			lock (loadLock) {
+				// A successfully projected SQLite flag journal has already resolved every key.
+				var baseline = ReplayStore != null ? journalBaseline : state;
+
+				if (baseline == null || baseline.Messages.Exists (message => message.Key == head.MessageKey))
+					return false;
+
+				CheckFolderIdentity (baseline, head.FolderKey, head.ExpectedValidity, head.ExpectedFolderId);
+				return true;
+			}
+		}
+
+		async Task VerifyFlagDeltaAsync (ImapClient client, OfflineImapOperation head, bool missing, CancellationToken cancellationToken, Action<IMailFolder>? confirmed)
+		{
+			if (!missing)
+				CheckReplayIdentity (head);
 
 			var folder = await CheckRemoteFolderAsync (client, head.FolderKey, head.ExpectedValidity, FolderAccess.ReadOnly, cancellationToken).ConfigureAwait (false);
 			var current = await FetchTargetAsync (folder, new UniqueId (head.ExpectedValidity, head.ExpectedUid), cancellationToken).ConfigureAwait (false);
+
+			if (missing) {
+				if (current != null || folder.UidValidity != head.ExpectedValidity)
+					throw new JournalConflictException ("The missing cached message could not be verified as expunged.");
+
+				cancellationToken.ThrowIfCancellationRequested ();
+
+				ChangeJournal (next => next.Operations.RemoveAt (0), replay: true);
+				return;
+			}
 
 			if (current == null || folder.UidValidity != head.ExpectedValidity)
 				throw new JournalConflictException ("The interrupted flag change no longer has a verified target.");
@@ -2072,20 +2104,23 @@ namespace MailKit.Net.Imap.Offline {
 					if (flagDeltasOnly && !IsFlagDelta (head))
 						break;
 
-					bool verify = flagDeltasOnly && head.Status == OfflineImapOperationStatus.Uncertain;
-					if (!verify && head.Status != OfflineImapOperationStatus.Pending)
-						break;
-
 					cancellationToken.ThrowIfCancellationRequested ();
 
 					IMailFolder? acknowledged = null;
 					Action<IMailFolder>? confirmed = batchConfirmed == null ? null : folder => acknowledged = folder;
+					bool verify = flagDeltasOnly && head.Status == OfflineImapOperationStatus.Uncertain;
 
 					try {
+						bool missing = flagDeltasOnly && IsMissingFlagTarget (head);
+
+						verify |= missing;
+
 						if (verify)
-							await VerifyFlagDeltaAsync (client, head, cancellationToken, confirmed).ConfigureAwait (false);
-						else
+							await VerifyFlagDeltaAsync (client, head, missing, cancellationToken, confirmed).ConfigureAwait (false);
+						else if (head.Status == OfflineImapOperationStatus.Pending)
 							await ReplayHeadAsync (client, head, cancellationToken, confirmed).ConfigureAwait (false);
+						else
+							break;
 					} catch (JournalReadOnlyException) when (flagDeltasOnly && !verify) {
 						rejected += DiscardReadOnlyDeltas (head);
 					} catch (Exception ex) {
