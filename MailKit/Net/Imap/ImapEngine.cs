@@ -956,7 +956,8 @@ namespace MailKit.Net.Imap {
 		void RecordClientDisconnected (Exception? ex)
 		{
 #if NET6_0_OR_GREATER
-			metrics?.RecordClientDisconnected (clientConnectedTimestamp, Uri!, ex);
+			if (clientConnectedTimestamp != 0 && Uri != null)
+				metrics?.RecordClientDisconnected (clientConnectedTimestamp, Uri, ex);
 #endif
 			clientConnectedTimestamp = 0;
 		}

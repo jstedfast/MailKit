@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Fixed a `NullReferenceException` when disposing an unconnected IMAP client
+  with connection duration metrics enabled. Disposal after disconnect no
+  longer records a second duration.
 * A rejected IMAP SELECT or EXAMINE now closes the previously selected folder
   locally instead of leaving `IsOpen` true.
 

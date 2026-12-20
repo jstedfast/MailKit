@@ -24,6 +24,7 @@
 // THE SOFTWARE.
 //
 
+using System.Diagnostics.Metrics;
 using System.Text;
 using System.Globalization;
 
@@ -37,6 +38,36 @@ namespace UnitTests.Net.Imap {
 	[TestFixture]
 	public class ImapEngineTests
 	{
+		[Test]
+		public async Task TestConnectionDurationOnlyRecordedOncePerConnection ([Values (false, true)] bool doAsync)
+		{
+			using var listener = new MeterListener ();
+			int measurements = 0;
+
+			Telemetry.ImapClient.Configure ();
+			listener.EnableMeasurementEvents (Telemetry.ImapClient.Metrics.ConnectionDuration);
+			listener.SetMeasurementEventCallback<double> ((_, _, _, _) => measurements++);
+			listener.Start ();
+
+			// Connection setup can be canceled before the engine has a server URI.
+			new ImapClient ().Dispose ();
+			Assert.That (measurements, Is.Zero);
+
+			using (var input = new MemoryStream (Encoding.ASCII.GetBytes ("* OK IMAP4rev1 ready.\r\n")))
+			using (var tokenizer = new ImapStream (input, new NullProtocolLogger ()))
+			using (var engine = new ImapEngine (null) { Uri = new Uri ("imap://localhost:143") }) {
+				if (doAsync)
+					await engine.ConnectAsync (tokenizer, CancellationToken.None);
+				else
+					engine.Connect (tokenizer, CancellationToken.None);
+
+				engine.Disconnect (null);
+				Assert.That (measurements, Is.EqualTo (1));
+			}
+
+			Assert.That (measurements, Is.EqualTo (1));
+		}
+
 		[Test]
 		public async Task TestStartTlsInvalidatesGreetingCapabilities ([Values (false, true)] bool doAsync)
 		{
