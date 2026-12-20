@@ -115,7 +115,7 @@ namespace MailKit.Net
 			}
 		}
 
-		void AsyncOperationCompleted (object? sender, SocketAsyncEventArgs args)
+		static void AsyncOperationCompleted (object? sender, SocketAsyncEventArgs args)
 		{
 			var tcs = (TaskCompletionSource<bool>) args.UserToken!;
 
@@ -129,19 +129,10 @@ namespace MailKit.Net
 
 		void Cleanup ()
 		{
-			if (send != null) {
-				send.Completed -= AsyncOperationCompleted;
-				send.AcceptSocket = null;
-				send.Dispose ();
-				send = null;
-			}
-
-			if (recv != null) {
-				recv.Completed -= AsyncOperationCompleted;
-				recv.AcceptSocket = null;
-				recv.Dispose ();
-				recv = null;
-			}
+			// A forced disconnect can also send the blocked reader through cleanup.
+			// SocketAsyncEventArgs defers disposal during I/O; leave its completion handler attached.
+			Interlocked.Exchange (ref send, null)?.Dispose ();
+			Interlocked.Exchange (ref recv, null)?.Dispose ();
 		}
 
 		void Disconnect ()
@@ -170,6 +161,7 @@ namespace MailKit.Net
 		{
 			cancellationToken.ThrowIfCancellationRequested ();
 
+			var args = Volatile.Read (ref recv) ?? throw new ObjectDisposedException (nameof (NetworkStream));
 			var tcs = new TaskCompletionSource<bool> ();
 
 			// Capture the ReadTimeout so even if we get an exception and disconnect the socket, we still have it.
@@ -178,15 +170,15 @@ namespace MailKit.Net
 			using (var timeout = new CancellationTokenSource (readTimeout)) {
 				using (var linked = CancellationTokenSource.CreateLinkedTokenSource (cancellationToken, timeout.Token)) {
 					using (var registration = linked.Token.Register (() => tcs.TrySetCanceled (), false)) {
-						recv!.SetBuffer (buffer, offset, count);
-						recv.UserToken = tcs;
+						args.SetBuffer (buffer, offset, count);
+						args.UserToken = tcs;
 
-						if (!Socket.ReceiveAsync (recv))
-							AsyncOperationCompleted (null, recv);
+						if (!Socket.ReceiveAsync (args))
+							AsyncOperationCompleted (null, args);
 
 						try {
 							await tcs.Task.ConfigureAwait (false);
-							return recv.BytesTransferred;
+							return args.BytesTransferred;
 						} catch (OperationCanceledException ex) {
 							Disconnect ();
 							if (timeout.IsCancellationRequested)
@@ -216,6 +208,7 @@ namespace MailKit.Net
 		{
 			cancellationToken.ThrowIfCancellationRequested ();
 
+			var args = Volatile.Read (ref send) ?? throw new ObjectDisposedException (nameof (NetworkStream));
 			var tcs = new TaskCompletionSource<bool> ();
 
 			// Capture the WriteTimeout so even if we get an exception and disconnect the socket, we still have it.
@@ -224,11 +217,11 @@ namespace MailKit.Net
 			using (var timeout = new CancellationTokenSource (writeTimeout)) {
 				using (var linked = CancellationTokenSource.CreateLinkedTokenSource (cancellationToken, timeout.Token)) {
 					using (var registration = linked.Token.Register (() => tcs.TrySetCanceled (), false)) {
-						send!.SetBuffer (buffer, offset, count);
-						send.UserToken = tcs;
+						args.SetBuffer (buffer, offset, count);
+						args.UserToken = tcs;
 
-						if (!Socket.SendAsync (send))
-							AsyncOperationCompleted (null, send);
+						if (!Socket.SendAsync (args))
+							AsyncOperationCompleted (null, args);
 
 						try {
 							await tcs.Task.ConfigureAwait (false);

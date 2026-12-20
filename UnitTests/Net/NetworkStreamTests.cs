@@ -24,6 +24,7 @@
 // THE SOFTWARE.
 //
 
+using System.Net;
 using System.Net.Sockets;
 
 using NetworkStream = MailKit.Net.NetworkStream;
@@ -32,18 +33,56 @@ namespace UnitTests.Net {
 	[TestFixture]
 	public class NetworkStreamTests : IDisposable
 	{
+		readonly Socket peer;
 		readonly Socket socket;
 
 		public NetworkStreamTests ()
 		{
-			socket = new Socket (SocketType.Stream, ProtocolType.Tcp);
-			socket.Connect ("www.google.com", 80);
+			using var listener = new TcpListener (IPAddress.Loopback, 0);
+			listener.Start ();
+
+			socket = new Socket (AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+			socket.Connect (listener.LocalEndpoint);
+			peer = listener.AcceptSocket ();
 		}
 
 		public void Dispose ()
 		{
+			peer.Dispose ();
 			socket.Dispose ();
 			GC.SuppressFinalize (this);
+		}
+
+		[Test]
+		public void TestConcurrentDispose ()
+		{
+			using var start = new Barrier (2);
+			var streams = Enumerable.Range (0, 256).Select (_ => new NetworkStream (socket, false)).ToArray ();
+
+			Parallel.For (0, 2, _ => {
+				foreach (var stream in streams) {
+					if (!start.SignalAndWait (TimeSpan.FromSeconds (5)))
+						Assert.Fail ("Timed out waiting for the other disposer.");
+					stream.Dispose ();
+				}
+			});
+
+			Assert.That (socket.Connected, Is.True);
+		}
+
+		[Test]
+		public async Task TestDisposeDuringReadAsync ()
+		{
+			using var stream = new NetworkStream (socket, false);
+			var buffer = new byte[1];
+			var read = stream.ReadAsync (buffer, 0, 1, CancellationToken.None);
+
+			Assert.That (read.IsCompleted, Is.False);
+			stream.Dispose ();
+			peer.Send (new byte[] { 42 });
+
+			Assert.That (await read.WaitAsync (TimeSpan.FromSeconds (5)), Is.EqualTo (1));
+			Assert.That (buffer[0], Is.EqualTo (42));
 		}
 
 		[Test]
