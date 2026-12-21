@@ -346,6 +346,35 @@ namespace UnitTests.Net.Imap {
 			return builder.Append ("\r\n").ToString ();
 		}
 
+		static long MeasureBodyStructureAllocations (int depth)
+		{
+			using var memory = new MemoryStream (Encoding.ASCII.GetBytes (CreateNestedBodyStructure ("multipart", depth)), false);
+			using var tokenizer = new ImapStream (memory, new NullProtocolLogger ());
+			using var engine = new ImapEngine (null);
+			engine.SetStream (tokenizer);
+
+			long before = GC.GetAllocatedBytesForCurrentThread ();
+			var body = ImapUtils.ParseBody (engine, "Unexpected token: {0}", "12", CancellationToken.None);
+			long allocated = GC.GetAllocatedBytesForCurrentThread () - before;
+
+			body.PartSpecifier = "99";
+			for (int i = 0; i < depth; i++)
+				body = ((BodyPartMultipart) body).BodyParts[0];
+
+			Assert.That (body.PartSpecifier, Is.EqualTo ("12" + string.Concat (Enumerable.Repeat (".2", depth))));
+			return allocated;
+		}
+
+		[Test]
+		public void TestBodyStructureAllocationGrowth ()
+		{
+			MeasureBodyStructureAllocations (8);
+			long baseline = MeasureBodyStructureAllocations (512);
+
+			// Quadrupling the depth should cost about four times as much, not sixteen.
+			Assert.That (MeasureBodyStructureAllocations (2048), Is.LessThan (baseline * 7));
+		}
+
 		static void AssertNestedBodyStructure (BodyPart body, string kind, int depth)
 		{
 			string path = string.Empty;

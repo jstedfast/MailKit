@@ -47,6 +47,43 @@ namespace MailKit {
 	/// </example>
 	public abstract class BodyPart
 	{
+		// Share immutable prefixes without retaining parent parts or following later edits to their specifiers.
+		sealed class PartPath
+		{
+			readonly PartPath? parent;
+			readonly string component;
+			readonly int length;
+
+			public PartPath (PartPath? parent, string component)
+			{
+				this.parent = parent;
+				this.component = component;
+				length = parent == null ? component.Length : parent.length + 1 + component.Length;
+			}
+
+			public override string ToString ()
+			{
+				if (parent == null)
+					return component;
+
+				var buffer = new char[length];
+
+				for (PartPath? part = this; part != null; part = part.parent) {
+					int start = part.length - part.component.Length;
+
+					part.component.CopyTo (0, buffer, start, part.component.Length);
+
+					if (start > 0)
+						buffer[start - 1] = '.';
+				}
+
+				return new string (buffer);
+			}
+		}
+
+		PartPath? partPath;
+		string? partSpecifier;
+
 		/// <summary>
 		/// Initializes a new instance of the <see cref="MailKit.BodyPart"/> class.
 		/// </summary>
@@ -94,7 +131,16 @@ namespace MailKit {
 		/// </example>
 		/// <value>The part specifier.</value>
 		public string PartSpecifier {
-			get; set;
+			get {
+				if (partSpecifier == null && partPath != null)
+					partSpecifier = partPath.ToString ();
+
+				return partSpecifier!;
+			}
+			set {
+				partSpecifier = value;
+				partPath = null;
+			}
 		}
 
 		/// <summary>
@@ -770,15 +816,21 @@ namespace MailKit {
 			return true;
 		}
 
-		internal string GetChildPartSpecifier (int index)
+		internal void SetChildPartSpecifier ((BodyPart Parent, int Index) position)
 		{
+			var (parent, index) = position;
+
 			// Embedded message bodies keep the message's path; only multipart children add a level.
-			if (this is BodyPartMessage)
-				return PartSpecifier;
+			if (parent is BodyPartMessage) {
+				partSpecifier = parent.partSpecifier;
+				partPath = parent.partPath;
+			} else {
+				if (parent.partPath == null && parent.partSpecifier is { Length: > 0 } prefix)
+					parent.partPath = new PartPath (null, prefix);
 
-			var prefix = PartSpecifier.Length > 0 ? PartSpecifier + "." : string.Empty;
-
-			return prefix + index.ToString (CultureInfo.InvariantCulture);
+				partPath = new PartPath (parent.partPath, index.ToString (CultureInfo.InvariantCulture));
+				partSpecifier = null;
+			}
 		}
 
 		static bool TryParse (string text, ref int index, string path, out BodyPart? part)
@@ -791,9 +843,11 @@ namespace MailKit {
 				if (!TryParseBodyPart (text, ref index, path, out var body, out bool hasChildren))
 					return false;
 
+				if (parents.Count > 0)
+					body?.SetChildPartSpecifier (parents.Peek ());
+
 				if (hasChildren && body != null) {
 					parents.Push ((body, 1));
-					path = body.GetChildPartSpecifier (1);
 					continue;
 				}
 
@@ -817,7 +871,6 @@ namespace MailKit {
 
 						if (text[index] == '(') {
 							parents.Push ((parent, childIndex + 1));
-							path = parent.GetChildPartSpecifier (childIndex + 1);
 							break;
 						}
 

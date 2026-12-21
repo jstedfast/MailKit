@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* Fixed quadratic memory and CPU use when parsing deeply nested IMAP
+  body structures and serialized `BodyPart` trees.
 * Fixed a hang or exception when processing malformed TargetInfo attributes
   during NTLM authentication. MailKit now rejects the invalid challenge.
 * Fixed a `NullReferenceException` when a forced disconnect races with
