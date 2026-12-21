@@ -2,7 +2,7 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2011/08/nuspec.xsd">
   <metadata minClientVersion="2.12">
     <id>MailKit</id>
-    <version>5.1.1</version>
+    <version>5.2.0</version>
     <title>MailKit</title>
     <authors>Jeffrey Stedfast</authors>
     <owners>Jeffrey Stedfast</owners>
@@ -26,12 +26,14 @@ Features include:
     </description>
     <summary>An Open Source .NET mail-client library for Windows, Mac, Linux, and mobile platforms such as iOS and Android.</summary>
     <releaseNotes>
-MailKit 5.1.1 is a security and bugfix release that updates MimeKit.Core to 5.1.1.
+MailKit 5.2.0 highlights:
 
-* HTTPS proxy connections now use the proxy hostname, not the tunnel destination, for TLS SNI and certificate validation.
-* SCRAM authentication rejects server iteration counts above 2,000,000 and honors cancellation during password derivation.
-* SMTP now disconnects if authentication is canceled while the server is waiting for a SASL response. Reconnect before sending another command.
-* HTTP and HTTPS proxy requests now bracket IPv6 destination addresses. WebProxyClient.ConnectAsync honors proxy bypass rules, and HttpsProxyClient.ConnectAsync handles cancellation and end-of-stream when reading response headers.
+* Updated MimeKit.Core to 5.2.0 for security fixes in MIME parsing, header processing and TNEF decoding.
+* Fixed quadratic memory and CPU use when parsing deeply nested IMAP body structures and serialized BodyPart trees.
+* NTLM authentication now rejects malformed TargetInfo attributes instead of hanging or crashing.
+* Fixed a NullReferenceException when a forced disconnect races with network stream cleanup and ensured pending socket I/O completes.
+* Fixed a NullReferenceException when disposing an unconnected IMAP client with connection duration metrics enabled. Disposal after disconnect no longer records a second duration.
+* A rejected IMAP SELECT or EXAMINE now closes the previously selected folder locally instead of leaving IsOpen true.
 
 Full release notes: https://github.com/jstedfast/MailKit/blob/master/ReleaseNotes.md
     </releaseNotes>
@@ -58,37 +60,37 @@ Full release notes: https://github.com/jstedfast/MailKit/blob/master/ReleaseNote
         <dependency id="System.Formats.Asn1" version="10.0.0" />
         <dependency id="Microsoft.Bcl.AsyncInterfaces" version="10.0.0" />
         <dependency id="System.Threading.Tasks.Extensions" version="4.6.3" />
-        <dependency id="MimeKit.Core" version="5.1.1" />
+        <dependency id="MimeKit.Core" version="5.2.0" />
       </group>
       <group targetFramework="net47">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
         <dependency id="Microsoft.Bcl.AsyncInterfaces" version="10.0.0" />
         <dependency id="System.Threading.Tasks.Extensions" version="4.6.3" />
-        <dependency id="MimeKit.Core" version="5.1.1" />
+        <dependency id="MimeKit.Core" version="5.2.0" />
       </group>
       <group targetFramework="net48">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
         <dependency id="Microsoft.Bcl.AsyncInterfaces" version="10.0.0" />
         <dependency id="System.Threading.Tasks.Extensions" version="4.6.3" />
-        <dependency id="MimeKit.Core" version="5.1.1" />
+        <dependency id="MimeKit.Core" version="5.2.0" />
       </group>
       <group targetFramework="net8.0">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
-        <dependency id="MimeKit.Core" version="5.1.1" />
+        <dependency id="MimeKit.Core" version="5.2.0" />
       </group>
       <group targetFramework="net10.0">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
-        <dependency id="MimeKit.Core" version="5.1.1" />
+        <dependency id="MimeKit.Core" version="5.2.0" />
       </group>
       <group targetFramework="netstandard2.0">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
         <dependency id="Microsoft.Bcl.AsyncInterfaces" version="10.0.0" />
         <dependency id="System.Threading.Tasks.Extensions" version="4.6.3" />
-        <dependency id="MimeKit.Core" version="5.1.1" />
+        <dependency id="MimeKit.Core" version="5.2.0" />
       </group>
       <group targetFramework="netstandard2.1">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
-        <dependency id="MimeKit.Core" version="5.1.1" />
+        <dependency id="MimeKit.Core" version="5.2.0" />
       </group>
     </dependencies>
   </metadata>

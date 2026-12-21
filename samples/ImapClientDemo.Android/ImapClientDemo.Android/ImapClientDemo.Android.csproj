@@ -10,6 +10,6 @@
         <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
     </PropertyGroup>
     <ItemGroup>
-        <PackageReference Include="MailKit" Version="5.1.1" />
+        <PackageReference Include="MailKit" Version="5.2.0" />
     </ItemGroup>
 </Project>
