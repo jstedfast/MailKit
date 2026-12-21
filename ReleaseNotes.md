@@ -2,9 +2,10 @@
 
 ## Unreleased
 
+* Fixed a hang or exception when processing malformed TargetInfo attributes
+  during NTLM authentication. MailKit now rejects the invalid challenge.
 * Fixed a `NullReferenceException` when a forced disconnect races with
   network stream cleanup, and preserved completion of pending socket I/O.
-
 * Fixed a `NullReferenceException` when disposing an unconnected IMAP client
   with connection duration metrics enabled. Disposal after disconnect no
   longer records a second duration.

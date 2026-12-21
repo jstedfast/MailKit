@@ -286,68 +286,35 @@ namespace MailKit.Security.Ntlm {
 			set { SetAvPairByteArray (NtlmAttribute.ChannelBinding, value); }
 		}
 
-		static byte[] DecodeByteArray (byte[] buffer, ref int index)
+		static byte[] DecodeByteArray (byte[] buffer, int index, int length)
 		{
-			var length = BitConverterLE.ToInt16 (buffer, index);
 			var value = new byte[length];
 
-			Buffer.BlockCopy (buffer, index + 2, value, 0, length);
-
-			index += 2 + length;
+			Buffer.BlockCopy (buffer, index, value, 0, length);
 
 			return value;
 		}
 
-		static string DecodeString (byte[] buffer, ref int index, bool unicode)
+		static int DecodeFlags (byte[] buffer, int index, int size)
 		{
-			var encoding = unicode ? Encoding.Unicode : Encoding.UTF8;
-			var length = BitConverterLE.ToInt16 (buffer, index);
-			var value = encoding.GetString (buffer, index + 2, length);
-
-			index += 2 + length;
-
-			return value;
-		}
-
-		static int DecodeFlags (byte[] buffer, ref int index, out short size)
-		{
-			size = BitConverterLE.ToInt16 (buffer, index);
-			int flags;
-
-			index += 2;
-
 			switch (size) {
-			case 4:  flags = BitConverterLE.ToInt32 (buffer, index); break;
-			case 2:  flags = BitConverterLE.ToInt16 (buffer, index); break;
-			default: flags = 0; break;
+			case 4: return BitConverterLE.ToInt32 (buffer, index);
+			case 2: return BitConverterLE.ToInt16 (buffer, index);
+			default: throw new SaslException ("NTLM", SaslErrorCode.InvalidChallenge, "Invalid NTLM flags length.");
 			}
-
-			index += size;
-
-			return flags;
 		}
 
-		static long DecodeTimestamp (byte[] buffer, ref int index, out short size)
+		static long DecodeTimestamp (byte[] buffer, int index, int size)
 		{
-			size = BitConverterLE.ToInt16 (buffer, index);
-			long value;
-
-			index += 2;
-
 			switch (size) {
 			case 8:
 				long lo = BitConverterLE.ToUInt32 (buffer, index);
 				long hi = BitConverterLE.ToUInt32 (buffer, index + 4);
-				value = (hi << 32) | lo;
-				break;
-			case 4: value = BitConverterLE.ToUInt32 (buffer, index); break;
-			case 2: value = BitConverterLE.ToUInt16 (buffer, index); break;
-			default: value = 0; break;
+				return (hi << 32) | lo;
+			case 4: return BitConverterLE.ToUInt32 (buffer, index);
+			case 2: return BitConverterLE.ToUInt16 (buffer, index);
+			default: throw new SaslException ("NTLM", SaslErrorCode.InvalidChallenge, "Invalid NTLM timestamp length.");
 			}
-
-			index += size;
-
-			return value;
 		}
 
 		void Decode (byte[] buffer, int startIndex, int length, bool unicode)
@@ -358,40 +325,50 @@ namespace MailKit.Security.Ntlm {
 			if (startIndex < 0 || startIndex > buffer.Length)
 				throw new ArgumentOutOfRangeException (nameof (startIndex));
 
-			if (length < 12 || length > (buffer.Length - startIndex))
+			if (length < 0 || length > (buffer.Length - startIndex))
 				throw new ArgumentOutOfRangeException (nameof (length));
 
+			var encoding = unicode ? Encoding.Unicode : Encoding.UTF8;
+			int endIndex = startIndex + length;
 			int index = startIndex;
 
-			do {
+			while (endIndex - index >= 4) {
 				var attr = (NtlmAttribute) BitConverterLE.ToInt16 (buffer, index);
-				short size;
+				int size = BitConverterLE.ToUInt16 (buffer, index + 2);
 
-				index += 2;
+				index += 4;
+
+				if (size > endIndex - index)
+					throw new SaslException ("NTLM", SaslErrorCode.InvalidChallenge, "Truncated NTLM target info attribute.");
 
 				switch (attr) {
 				case NtlmAttribute.EOL:
-					index = startIndex + length;
-					break;
+					if (size != 0)
+						throw new SaslException ("NTLM", SaslErrorCode.InvalidChallenge, "Invalid NTLM target info terminator.");
+					return;
 				case NtlmAttribute.ServerName:
 				case NtlmAttribute.DomainName:
 				case NtlmAttribute.DnsServerName:
 				case NtlmAttribute.DnsDomainName:
 				case NtlmAttribute.DnsTreeName:
 				case NtlmAttribute.TargetName:
-					attributes.Add (new NtlmAttributeStringValuePair (attr, DecodeString (buffer, ref index, unicode)));
+					attributes.Add (new NtlmAttributeStringValuePair (attr, encoding.GetString (buffer, index, size)));
 					break;
 				case NtlmAttribute.Flags:
-					attributes.Add (new NtlmAttributeFlagsValuePair (attr, DecodeFlags (buffer, ref index, out size), size));
+					attributes.Add (new NtlmAttributeFlagsValuePair (attr, DecodeFlags (buffer, index, size), (short) size));
 					break;
 				case NtlmAttribute.Timestamp:
-					attributes.Add (new NtlmAttributeTimestampValuePair (attr, DecodeTimestamp (buffer, ref index, out size), size));
+					attributes.Add (new NtlmAttributeTimestampValuePair (attr, DecodeTimestamp (buffer, index, size), (short) size));
 					break;
 				default:
-					attributes.Add (new NtlmAttributeByteArrayValuePair (attr, DecodeByteArray (buffer, ref index)));
+					attributes.Add (new NtlmAttributeByteArrayValuePair (attr, DecodeByteArray (buffer, index, size)));
 					break;
 				}
-			} while (index < startIndex + length);
+
+				index += size;
+			}
+
+			throw new SaslException ("NTLM", SaslErrorCode.InvalidChallenge, "Incomplete NTLM target info.");
 		}
 
 		int CalculateSize (Encoding encoding)
