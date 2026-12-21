@@ -3305,6 +3305,109 @@ namespace UnitTests.Net.Imap.Offline {
 			}
 		}
 
+		/// <summary>
+		/// Check the identity fields requested and persisted for a cached page.
+		/// </summary>
+		/// <remarks>
+		/// Gmail identifiers can exceed the signed 64-bit range. If both extensions are available,
+		/// use OBJECTID, including an explicit NIL thread identifier.
+		/// </remarks>
+		/// <param name="items">The identity fields requested by the folder policy.</param>
+		/// <param name="objectId">Whether the server also advertises OBJECTID.</param>
+		/// <param name="fetch">The expected additional FETCH items.</param>
+		/// <param name="response">The corresponding server response fields.</param>
+		/// <param name="emailId">The expected cached message identity.</param>
+		/// <param name="threadId">The expected cached thread identity.</param>
+		[TestCase (MessageSummaryItems.EmailId | MessageSummaryItems.ThreadId, false, "X-GM-MSGID X-GM-THRID",
+			"X-GM-MSGID 18446744073709551615 X-GM-THRID 23", "gmail:18446744073709551615", "gmail:23")]
+		[TestCase (MessageSummaryItems.EmailId, false, "X-GM-MSGID", "X-GM-MSGID 12", "gmail:12", null)]
+		[TestCase (MessageSummaryItems.ThreadId, false, "X-GM-THRID", "X-GM-THRID 23", null, "gmail:23")]
+		[TestCase (MessageSummaryItems.EmailId | MessageSummaryItems.ThreadId, true, "EMAILID THREADID",
+			"EMAILID (12) THREADID NIL", "12", null)]
+		public async Task TestCachedMessageIdentitiesAsync (MessageSummaryItems items, bool objectId, string fetch, string response,
+			string emailId, string threadId)
+		{
+			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
+			var commands = CreateCommands ();
+			var folder = Guid.NewGuid ();
+
+			Add (commands, "EXAMINE INBOX", SelectResponse (10, 1, 0));
+			Add (commands, $"UID FETCH 1 (UID FLAGS ENVELOPE {fetch})", Summary (1, 1, 0).Replace ("FLAGS ()", $"FLAGS () {response}"));
+
+			try {
+				SeedDeferredInbox (directory, folder, 1, null);
+				using var client = new ImapClient { TagPrefix = 'A' };
+
+				await ConnectAsync (client, commands, false, false);
+				client.Capabilities.Add (ImapCapability.GMailExt1);
+				if (objectId)
+					client.Capabilities.Add (ImapCapability.ObjectID);
+
+				using (var account = new OfflineImapAccount (directory, "test", true, new OfflineImapSummaryPolicy (items)))
+					await account.RefreshUidPageAsync (client, folder, new[] { new UniqueId (10, 1) });
+
+				using var reopened = new OfflineImapAccount (directory, "test", true);
+				var message = reopened.GetSnapshot ().Messages.Single ();
+				var summary = reopened.GetSummaries (folder).Single ();
+
+				Assert.That (message.Fields & (MessageSummaryItems.EmailId | MessageSummaryItems.ThreadId), Is.EqualTo (items));
+				Assert.That (summary.EmailId, Is.EqualTo (emailId));
+				Assert.That (summary.ThreadId, Is.EqualTo (threadId));
+			} finally {
+				if (Directory.Exists (directory))
+					Directory.Delete (directory, true);
+			}
+		}
+
+		/// <summary>
+		/// Verify that refreshing the same UID after an OBJECTID upgrade replaces both Gmail identifiers.
+		/// </summary>
+		/// <remarks>
+		/// The membership key survives the change, but a NIL THREADID must clear the old Gmail thread.
+		/// </remarks>
+		[Test]
+		public async Task TestObjectIdReplacesCachedGMailIdentitiesAsync ()
+		{
+			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
+			var policy = new OfflineImapSummaryPolicy (MessageSummaryItems.EmailId | MessageSummaryItems.ThreadId);
+			var commands = CreateCommands ();
+			var folder = Guid.NewGuid ();
+
+			Add (commands, "EXAMINE INBOX", SelectResponse (10, 1, 0));
+			Add (commands, "UID FETCH 1 (UID FLAGS ENVELOPE X-GM-MSGID X-GM-THRID)",
+				Summary (1, 1, 0).Replace ("FLAGS ()", "FLAGS () X-GM-MSGID 12 X-GM-THRID 23"));
+			Add (commands, "EXAMINE INBOX", SelectResponse (10, 1, 0));
+			Add (commands, "FETCH 1 (UID FLAGS ENVELOPE EMAILID THREADID)",
+				Summary (1, 1, 0).Replace ("FLAGS ()", "FLAGS () EMAILID (12) THREADID NIL"));
+
+			try {
+				SeedDeferredInbox (directory, folder, 1, null);
+				using var account = new OfflineImapAccount (directory, "test", true, policy);
+				using var client = new ImapClient { TagPrefix = 'A' };
+
+				await ConnectAsync (client, commands, false, false);
+				client.Capabilities.Add (ImapCapability.GMailExt1);
+
+				var original = (await account.RefreshUidPageAsync (client, folder, new[] { new UniqueId (10, 1) })).Single ();
+
+				Assert.That (original.EmailId, Is.EqualTo ("gmail:12"));
+				Assert.That (original.ThreadId, Is.EqualTo ("gmail:23"));
+
+				client.Capabilities.Add (ImapCapability.ObjectID);
+				await account.RefreshFirstPageAsync (client, folder, new[] { OrderBy.Index }, 1);
+
+				var updated = account.GetSummaries (folder).Single ();
+
+				Assert.That (updated.Key, Is.EqualTo (original.Key));
+				Assert.That (updated.EmailId, Is.EqualTo ("12"));
+				Assert.That (updated.ThreadId, Is.Null);
+				Assert.That (updated.Fields & MessageSummaryItems.ThreadId, Is.EqualTo (MessageSummaryItems.ThreadId));
+			} finally {
+				if (Directory.Exists (directory))
+					Directory.Delete (directory, true);
+			}
+		}
+
 		[Test]
 		public async Task TestUidValidityResetRebindsOnlyUniqueIdentitiesAsync ()
 		{

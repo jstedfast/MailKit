@@ -28,6 +28,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Diagnostics;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
@@ -65,9 +66,28 @@ namespace MailKit.Net.Imap.Offline {
 			get { return WorkerFetchBatchSize; }
 		}
 
-		MessageSummaryItems GetSummaryItems (Guid folderKey)
+		/// <summary>
+		/// Select the summary fields supported by the current connection.
+		/// </summary>
+		/// <remarks>
+		/// Keep the policy independent of server capabilities. Prefer OBJECTID when both extensions are available.
+		/// </remarks>
+		/// <param name="folderKey">The cached folder whose policy applies.</param>
+		/// <param name="capabilities">The capabilities of the authenticated server.</param>
+		/// <returns>The fields to request for this folder.</returns>
+		MessageSummaryItems GetSummaryItems (Guid folderKey, ImapCapabilities capabilities)
 		{
-			return (GetSummaryPolicy (folderKey).Items & ~MessageSummaryItems.ModSeq) | FlagItems | MessageSummaryItems.Envelope;
+			var items = (GetSummaryPolicy (folderKey).Items & ~MessageSummaryItems.ModSeq) | FlagItems | MessageSummaryItems.Envelope;
+
+			if (!capabilities.Contains (ImapCapability.ObjectID) && capabilities.Contains (ImapCapability.GMailExt1)) {
+				if ((items & MessageSummaryItems.EmailId) != 0)
+					items = (items & ~MessageSummaryItems.EmailId) | MessageSummaryItems.GMailMessageId;
+
+				if ((items & MessageSummaryItems.ThreadId) != 0)
+					items = (items & ~MessageSummaryItems.ThreadId) | MessageSummaryItems.GMailThreadId;
+			}
+
+			return items;
 		}
 
 		sealed class PageExtra
@@ -114,8 +134,8 @@ namespace MailKit.Net.Imap.Offline {
 				return (Preview: preview, Names: string.Join (" ", missing));
 			});
 
-			var extra = new Dictionary<uint, PageExtra> ();
 			Func<bool>? stillVisible = followViewport ? () => IsCurrentPage (page) : null;
+			var extra = new Dictionary<uint, PageExtra> ();
 
 			foreach (var group in groups) {
 				if (stillVisible?.Invoke () == false)
@@ -127,6 +147,7 @@ namespace MailKit.Net.Imap.Offline {
 				if (verify) {
 					if (!remote.IsOpen)
 						await remote.OpenAsync (FolderAccess.ReadOnly, cancellationToken).ConfigureAwait (false);
+
 					verify = false;
 				}
 
@@ -451,11 +472,20 @@ namespace MailKit.Net.Imap.Offline {
 			if ((summary.Fields & MessageSummaryItems.BodyStructure) != 0)
 				message.BodyStructure = summary.Body?.ToString ();
 
-			if ((summary.Fields & MessageSummaryItems.EmailId) != 0)
+			// ':' cannot occur in an RFC 8474 objectid, even if the server gains OBJECTID later.
+			if ((summary.Fields & MessageSummaryItems.EmailId) != 0) {
 				message.EmailId = summary.EmailId;
+			} else if (summary.GMailMessageId is ulong messageId) {
+				message.EmailId = "gmail:" + messageId.ToString (CultureInfo.InvariantCulture);
+				message.Fields |= MessageSummaryItems.EmailId;
+			}
 
-			if ((summary.Fields & MessageSummaryItems.ThreadId) != 0)
+			if ((summary.Fields & MessageSummaryItems.ThreadId) != 0) {
 				message.ThreadId = summary.ThreadId;
+			} else if (summary.GMailThreadId is ulong threadId) {
+				message.ThreadId = "gmail:" + threadId.ToString (CultureInfo.InvariantCulture);
+				message.Fields |= MessageSummaryItems.ThreadId;
+			}
 
 			if ((summary.Fields & MessageSummaryItems.References) != 0)
 				message.References = summary.References?.ToList ();
@@ -558,7 +588,7 @@ namespace MailKit.Net.Imap.Offline {
 			}
 		}
 
-		async Task<ICollection<OfflineImapMessage>?> RefreshFolderAsync (IMailFolder remote, OfflineImapFolder folder,
+		async Task<ICollection<OfflineImapMessage>?> RefreshFolderAsync (ImapFolder remote, OfflineImapFolder folder,
 			IList<OfflineImapMessage> previous, bool knownFolder, CancellationToken cancellationToken,
 			FolderRefreshWork? work = null, Task? selectionChanged = null)
 		{
@@ -691,7 +721,8 @@ namespace MailKit.Net.Imap.Offline {
 					int length = Math.Min (size, fetch.Count - j);
 					var uids = length == fetch.Count ? fetch : fetch.GetRange (j, length);
 					var requested = new HashSet<uint> (uids.Select (uid => uid.Id));
-					var summaries = await remote.FetchAsync (uids, new FetchRequest (GetSummaryItems (folder.Key) | modSeqItem), cancellationToken).ConfigureAwait (false);
+					var items = GetSummaryItems (folder.Key, remote.Engine.Capabilities) | modSeqItem;
+					var summaries = await remote.FetchAsync (uids, new FetchRequest (items), cancellationToken).ConfigureAwait (false);
 
 					j += length;
 
@@ -1363,7 +1394,7 @@ namespace MailKit.Net.Imap.Offline {
 					CheckImapClient (client);
 					revision = SearchVersion (folderKey);
 					before = ReadPageRows (folderKey, page, null);
-					fields = GetSummaryItems (folderKey);
+					fields = GetSummaryItems (folderKey, client.Capabilities);
 				} finally {
 					gate.Release ();
 				}
@@ -1484,7 +1515,7 @@ namespace MailKit.Net.Imap.Offline {
 
 				folder.UidValidity = remote.UidValidity;
 
-				var fields = GetSummaryItems (folder.Key) | (remote.Supports (FolderFeature.ModSequences) ? MessageSummaryItems.ModSeq : 0);
+				var fields = GetSummaryItems (folder.Key, client.Capabilities) | (remote.Supports (FolderFeature.ModSequences) ? MessageSummaryItems.ModSeq : 0);
 				Dictionary<uint, OfflineImapMessage>? cached = null;
 				Dictionary<int, uint>? byIndex = null;
 				IList<IMessageSummary> summaries;
@@ -1763,7 +1794,7 @@ namespace MailKit.Net.Imap.Offline {
 		async Task<bool> StageDeltaAsync (ImapFolder remote, OfflineImapFolder folder, IEnumerable<UniqueId> uids, bool isNew,
 			Task? selectionChanged, CancellationToken cancellationToken)
 		{
-			var request = new FetchRequest ((isNew ? GetSummaryItems (folder.Key) : FlagItems) | MessageSummaryItems.ModSeq) {
+			var request = new FetchRequest ((isNew ? GetSummaryItems (folder.Key, remote.Engine.Capabilities) : FlagItems) | MessageSummaryItems.ModSeq) {
 				ChangedSince = isNew ? null : folder.HighestModSeq
 			};
 			var batch = new List<UniqueId> (WorkerFetchBatchSize);

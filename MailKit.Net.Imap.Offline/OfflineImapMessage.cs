@@ -194,22 +194,24 @@ namespace MailKit.Net.Imap.Offline {
 		public string? BodyStructure { get; set; }
 
 		/// <summary>
-		/// Optional server EMAILID.
+		/// Optional server message identifier.
 		/// </summary>
 		/// <remarks>
-		/// This optional server identifier is distinct from the Message-Id header and the
-		/// mailbox-local UID.
+		/// This account-wide identifier is distinct from the Message-Id header and mailbox-local UID.
+		/// Without OBJECTID, Gmail's X-GM-MSGID is stored as <c>gmail:</c> followed by its decimal value.
+		/// This prefixed cache identity is not an EMAILID search argument.
 		/// </remarks>
-		/// <value>The server-assigned EMAILID, or <see langword="null"/> if unknown.</value>
+		/// <value>The message identifier, or <see langword="null"/> if unknown.</value>
 		public string? EmailId { get; set; }
 
 		/// <summary>
-		/// Optional server THREADID.
+		/// Optional server thread identifier.
 		/// </summary>
 		/// <remarks>
-		/// The value is absent if no server thread identifier was cached.
+		/// Without OBJECTID, Gmail's X-GM-THRID is stored as <c>gmail:</c> followed by its decimal value.
+		/// This prefixed cache identity is not a THREADID search argument.
 		/// </remarks>
-		/// <value>The server-assigned THREADID, or <see langword="null"/> if unknown.</value>
+		/// <value>The thread identifier, or <see langword="null"/> if unknown.</value>
 		public string? ThreadId { get; set; }
 
 		/// <summary>

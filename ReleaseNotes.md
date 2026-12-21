@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Offline IMAP caches use Gmail's message and thread identifiers for
+  `EmailId` and `ThreadId` when the server does not advertise OBJECTID.
+
 * Fixed a `NullReferenceException` when a forced disconnect races with
   network stream cleanup, and preserved completion of pending socket I/O.
 

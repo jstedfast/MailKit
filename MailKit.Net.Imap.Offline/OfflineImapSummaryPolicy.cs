@@ -59,6 +59,8 @@ namespace MailKit.Net.Imap.Offline {
 		/// <remarks>
 		/// The account always requests the UID, flags, envelope and available synchronization tokens.
 		/// Optional mailbox fields are body structure, internal date, size, email ID, thread ID and references.
+		/// On Gmail servers without OBJECTID, requesting email ID and thread ID selects X-GM-MSGID
+		/// and X-GM-THRID respectively.
 		/// </remarks>
 		/// <param name="items">The mailbox-wide summary fields to request.</param>
 		/// <param name="previews">Whether to fetch missing previews on displayed pages.</param>
