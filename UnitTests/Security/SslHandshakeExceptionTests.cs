@@ -84,7 +84,7 @@ namespace UnitTests.Security {
 			san.AddIpAddress (IPAddress.Loopback);
 			request.CertificateExtensions.Add (san.Build ());
 			using var generated = request.CreateSelfSigned (DateTimeOffset.UtcNow.AddDays (-1), DateTimeOffset.UtcNow.AddDays (1));
-			return new X509Certificate2 (generated.Export (X509ContentType.Pfx));
+			return X509CertificateLoader.LoadPkcs12 (generated.Export (X509ContentType.Pfx), null);
 		}
 
 		[Test]

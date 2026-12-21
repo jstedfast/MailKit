@@ -90,7 +90,7 @@ namespace UnitTests.Net {
 			using var rsa = RSA.Create (2048);
 			var request = new CertificateRequest ("CN=localhost", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
 			using var generated = request.CreateSelfSigned (DateTimeOffset.UtcNow.AddMinutes (-1), DateTimeOffset.UtcNow.AddDays (1));
-			using var certificate = new X509Certificate2 (generated.Export (X509ContentType.Pfx));
+			using var certificate = X509CertificateLoader.LoadPkcs12 (generated.Export (X509ContentType.Pfx), null);
 			using var listener = new TcpListener (IPAddress.Loopback, 0);
 			listener.Start ();
 			using var stop = new CancellationTokenSource (TimeSpan.FromSeconds (15));

@@ -926,7 +926,7 @@ namespace UnitTests.Net.Imap {
 
 			var (client, inbox, _) = await ConnectAsync (commands, async);
 			var request = new ProgressExpungeRequest ();
-			ImapCommandException? ex;
+			ImapCommandException ex;
 
 			if (async)
 				ex = Assert.ThrowsAsync<ImapCommandException> (() => inbox.ExpungeAsync (Uids, request));

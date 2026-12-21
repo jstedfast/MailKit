@@ -36,7 +36,7 @@ namespace UnitTests {
 	[TestFixture]
 	public class EnvelopeRoundTripTests
 	{
-		static string Quote (string? value) => value == null ? "<null>" : "[" + value + "]";
+		static string Quote (string value) => value == null ? "<null>" : "[" + value + "]";
 
 		static void Dump (StringBuilder builder, InternetAddressList list, string indent)
 		{
@@ -53,7 +53,7 @@ namespace UnitTests {
 		}
 
 		// Produces a canonical dump of every property so that two envelopes can be compared for equality.
-		internal static string Dump (Envelope? envelope)
+		internal static string Dump (Envelope envelope)
 		{
 			if (envelope == null)
 				return "<null envelope>\n";

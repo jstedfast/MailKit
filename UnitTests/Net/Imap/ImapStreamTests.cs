@@ -93,9 +93,9 @@ namespace UnitTests.Net.Imap {
 				var buffer = new byte[32];
 				int n;
 
-				Assert.Throws<ArgumentNullException> (() => stream.Read (null, 0, buffer.Length));
-				Assert.Throws<ArgumentOutOfRangeException> (() => stream.Read (buffer, -1, buffer.Length));
-				Assert.Throws<ArgumentOutOfRangeException> (() => stream.Read (buffer, 0, -1));
+				Assert.Throws<ArgumentNullException> (() => _ = stream.Read (null, 0, buffer.Length));
+				Assert.Throws<ArgumentOutOfRangeException> (() => _ = stream.Read (buffer, -1, buffer.Length));
+				Assert.Throws<ArgumentOutOfRangeException> (() => _ = stream.Read (buffer, 0, -1));
 
 				stream.Stream.Write (data, 0, data.Length);
 				stream.Stream.Position = 0;
@@ -121,9 +121,9 @@ namespace UnitTests.Net.Imap {
 				var buffer = new byte[32];
 				int n;
 
-				Assert.ThrowsAsync<ArgumentNullException> (async () => await stream.ReadAsync (null, 0, buffer.Length));
-				Assert.ThrowsAsync<ArgumentOutOfRangeException> (async () => await stream.ReadAsync (buffer, -1, buffer.Length));
-				Assert.ThrowsAsync<ArgumentOutOfRangeException> (async () => await stream.ReadAsync (buffer, 0, -1));
+				Assert.ThrowsAsync<ArgumentNullException> (() => stream.ReadAsync (null, 0, buffer.Length));
+				Assert.ThrowsAsync<ArgumentOutOfRangeException> (() => stream.ReadAsync (buffer, -1, buffer.Length));
+				Assert.ThrowsAsync<ArgumentOutOfRangeException> (() => stream.ReadAsync (buffer, 0, -1));
 
 				stream.Stream.Write (data, 0, data.Length);
 				stream.Stream.Position = 0;

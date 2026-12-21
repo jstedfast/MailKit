@@ -50,7 +50,7 @@ namespace UnitTests.Net.Proxy {
 
 				var cert = req.CreateSelfSigned (DateTimeOffset.Now, DateTimeOffset.Now.AddYears (5));
 
-				certificate = new X509Certificate2 (cert.Export (X509ContentType.Pfx, "password"), "password", X509KeyStorageFlags.PersistKeySet | X509KeyStorageFlags.Exportable);
+				certificate = X509CertificateLoader.LoadPkcs12 (cert.Export (X509ContentType.Pfx, "password"), "password", X509KeyStorageFlags.PersistKeySet | X509KeyStorageFlags.Exportable);
 			}
 		}
 
