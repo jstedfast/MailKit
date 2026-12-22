@@ -15,8 +15,9 @@ server queries are unchanged. `SearchIndex` can scan envelope and flag predicate
 without deserializing every summary. It fills missing index rows in batches
 when searching older caches; cancellation preserves completed batches. No
 message bodies or additional IMAP fields are downloaded to build the index.
-Filenames are stored only when BODYSTRUCTURE is available, not exposed as
-a search predicate.
+`EnumerateCachedAttachmentNames` returns decoded filenames by membership key.
+A null list means BODYSTRUCTURE is unavailable; an empty list means there are
+no named attachments, not necessarily that there are no attachments.
 
 ## Cache compatibility and backup
 

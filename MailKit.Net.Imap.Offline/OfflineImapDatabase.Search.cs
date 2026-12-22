@@ -102,16 +102,14 @@ namespace MailKit.Net.Imap.Offline {
 			return cmd;
 		}
 
-		static string? AttachmentNames (string? structure)
+		static List<string>? AttachmentNames (string? structure)
 		{
 			if (structure == null || !BodyPart.TryParse (structure, out var body) || body == null)
 				return null;
 
 			var summary = new MessageSummary (0) { Body = body };
-			var names = summary.Attachments.Select (part => part.FileName).OfType<string> ()
+			return summary.Attachments.Select (part => part.FileName).OfType<string> ()
 				.Where (name => name.Length != 0).Select (name => name.Normalize ()).ToList ();
-
-			return JsonSerializer.Serialize (names, OfflineImapJsonContext.Default.ListString);
 		}
 
 		static void WriteSearchValues (SqliteCommand command, SearchRow row)
@@ -119,6 +117,7 @@ namespace MailKit.Net.Imap.Offline {
 			var p = command.Parameters;
 			var item = row.Item;
 			var envelope = row.Decoded;
+			var names = AttachmentNames (item.BodyStructure);
 
 			p["$folder"].Value = item.FolderKey.ToString ("D");
 			p["$uid"].Value = item.Uid == 0 ? 4294967296L : item.Uid;
@@ -136,7 +135,7 @@ namespace MailKit.Net.Imap.Offline {
 			p["$reply"].Value = (object?) envelope?.ReplyTo.ToString ().Normalize () ?? DBNull.Value;
 			p["$reference"].Value = (object?) envelope?.InReplyTo?.Normalize () ?? DBNull.Value;
 			p["$id"].Value = (object?) envelope?.MessageId?.Normalize () ?? DBNull.Value;
-			p["$filenames"].Value = (object?) AttachmentNames (item.BodyStructure) ?? DBNull.Value;
+			p["$filenames"].Value = names == null ? DBNull.Value : JsonSerializer.Serialize (names, OfflineImapJsonContext.Default.ListString);
 			command.ExecuteNonQuery ();
 		}
 
@@ -213,6 +212,26 @@ namespace MailKit.Net.Imap.Offline {
 			/// </summary>
 			internal DateTimeOffset? Sent {
 				get { return reader == null ? Decoded?.Date : reader.IsDBNull (11) ? null : reader.GetDateTimeOffset (11); }
+			}
+
+			/// <summary>
+			/// Gets detached, normalized attachment filenames or null for an unknown body structure.
+			/// </summary>
+			internal IReadOnlyList<string>? FileNames {
+				get {
+					if (reader == null)
+						return AttachmentNames (Item.BodyStructure);
+
+					if (reader.IsDBNull (5))
+						return null;
+
+					var json = reader.GetString (5);
+
+					if (json == "[]")
+						return Array.Empty<string> ();
+
+					return JsonSerializer.Deserialize (json, OfflineImapJsonContext.Default.ListString);
+				}
 			}
 
 			/// <summary>

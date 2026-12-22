@@ -2492,9 +2492,12 @@ namespace UnitTests.Net.Imap.Offline {
 				using var command = db.CreateCommand ();
 				command.CommandText = @"UPDATE entries SET payload=json_set(payload,'$.Envelope',$env,'$.BodyStructure',$body,
 					'$.KnownFlags',$known) WHERE kind=1 AND json_extract(payload,'$.Uid')=1;
-					UPDATE entries SET payload=json_remove(payload,'$.Envelope') WHERE kind=1 AND json_extract(payload,'$.Uid')=2;";
+					UPDATE entries SET payload=json_set(json_remove(payload,'$.Envelope'),'$.BodyStructure','invalid')
+					WHERE kind=1 AND json_extract(payload,'$.Uid')=2;
+					UPDATE entries SET payload=json_set(payload,'$.BodyStructure',$inline) WHERE kind=1 AND json_extract(payload,'$.Uid')=3;";
 				command.Parameters.AddWithValue ("$env", envelope.ToString ());
 				command.Parameters.AddWithValue ("$body", "(\"application\" \"pdf\" NIL NIL NIL \"base64\" 12 NIL (\"attachment\" (\"filename\" \"re\u0301sume\u0301.pdf\")) NIL NIL)");
+				command.Parameters.AddWithValue ("$inline", "(\"image\" \"png\" NIL NIL NIL \"base64\" 12 NIL (\"inline\" (\"filename\" \"icon.png\")) NIL NIL)");
 				command.Parameters.AddWithValue ("$known", (int) MessageFlags.Deleted);
 				command.ExecuteNonQuery ();
 
@@ -2505,8 +2508,14 @@ namespace UnitTests.Net.Imap.Offline {
 
 				for (int i = 0; i < 2; i++) {
 					using var account = new OfflineImapAccount (directory, "test", true);
+					var names = account.EnumerateCachedAttachmentNames (folder).ToArray ();
 					var result = account.SearchIndex (folder, query);
 
+					Assert.That (names[0].Key, Is.EqualTo (result.Matches.Single ()));
+					Assert.That (names[0].FileNames, Is.EqualTo (new[] { "r\u00e9sum\u00e9.pdf" }));
+					Assert.That (names[1].FileNames, Is.Null);
+					Assert.That (names[2].FileNames, Is.Empty);
+					Assert.Throws<OperationCanceledException> (() => account.EnumerateCachedAttachmentNames (folder, new CancellationToken (true)).ToArray ());
 					Assert.That (result.Examined, Is.EqualTo (3));
 					Assert.That (result.Matches, Is.EqualTo (account.Search (folder, query).Matches.Select (item => item.Key)));
 					Assert.That (result.Matches, Has.Count.EqualTo (1));

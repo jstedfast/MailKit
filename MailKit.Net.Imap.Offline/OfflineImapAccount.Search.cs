@@ -288,7 +288,42 @@ namespace MailKit.Net.Imap.Offline {
 			return new OfflineImapSearchIndex (this, folderKey, query, version, content, uses, shared, matches, unknown, examined);
 		}
 
-		IEnumerable<SearchRow> GetSearchRows (Guid folderKey, bool projected, CancellationToken cancellationToken)
+		/// <summary>
+		/// Enumerate decoded attachment filenames in a cached mailbox without fetching message content.
+		/// </summary>
+		/// <remarks>
+		/// Uses the same optimistic mailbox view as <see cref="SearchIndex"/>. A null list means
+		/// BODYSTRUCTURE is unavailable. An empty list means no named attachments were found;
+		/// the message may still contain unnamed attachments. Filenames are normalized to Unicode
+		/// NFC and remain valid after enumeration. Dispose the enumerator to release its snapshot.
+		/// </remarks>
+		/// <param name="folderKey">The persistent local mailbox key.</param>
+		/// <param name="cancellationToken">Cancels enumeration without discarding completed index batches.</param>
+		/// <returns>Membership keys (not UIDs) and their known filenames, in cached mailbox order.</returns>
+		/// <exception cref="ObjectDisposedException">
+		/// The account has been disposed.
+		/// </exception>
+		/// <exception cref="KeyNotFoundException">
+		/// The mailbox is unknown.
+		/// </exception>
+		/// <exception cref="OperationCanceledException">
+		/// The cancellation token was canceled.
+		/// </exception>
+		/// <exception cref="UnauthorizedAccessException">
+		/// Access to the account cache was denied.
+		/// </exception>
+		/// <exception cref="IOException">
+		/// An I/O error occurred while reading or updating the cache.
+		/// </exception>
+		public IEnumerable<(Guid Key, IReadOnlyList<string>? FileNames)> EnumerateCachedAttachmentNames (Guid folderKey, CancellationToken cancellationToken = default)
+		{
+			foreach (var row in GetSearchRows (folderKey, true, cancellationToken, filenames: true)) {
+				cancellationToken.ThrowIfCancellationRequested ();
+				yield return (row.Key, row.FileNames);
+			}
+		}
+
+		IEnumerable<SearchRow> GetSearchRows (Guid folderKey, bool projected, CancellationToken cancellationToken, bool filenames = false)
 		{
 			IEnumerator<SearchRow>? rows = null;
 
@@ -307,7 +342,7 @@ namespace MailKit.Net.Imap.Offline {
 						var edits = deferredEdits.Values.Where (m => m.FolderKey == folderKey).ToDictionary (m => m.Key);
 						var tail = pendingMessages.Where (m => m.FolderKey == folderKey).Select (m => edits[m.Key].Clone ()).ToArray ();
 
-						rows = store.ReadSearchRows (folderKey, edits, new HashSet<Guid> (hiddenMessages), projected, cancellationToken)
+						rows = store.ReadSearchRows (folderKey, edits, new HashSet<Guid> (hiddenMessages), projected, cancellationToken, filenames)
 							.Concat (tail.Select (item => new SearchRow (item))).GetEnumerator ();
 					} else {
 						rows = summaryIndex.GetSearchRows (folderKey).Select (item => new SearchRow (item)).GetEnumerator ();

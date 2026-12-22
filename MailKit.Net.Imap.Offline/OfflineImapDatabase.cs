@@ -732,7 +732,7 @@ namespace MailKit.Net.Imap.Offline {
 		/// are filled in independent transactions; cancellation retains committed batches.
 		/// </remarks>
 		internal IEnumerable<SearchRow> ReadSearchRows (Guid folderKey, Dictionary<Guid, OfflineImapMessage> edits,
-			HashSet<Guid> hidden, bool projected, CancellationToken cancellationToken)
+			HashSet<Guid> hidden, bool projected, CancellationToken cancellationToken, bool filenames)
 		{
 			// A separate WAL reader keeps one snapshot across batches without
 			// monopolizing the account connection while searching MIME content.
@@ -745,10 +745,12 @@ namespace MailKit.Net.Imap.Offline {
 			using var transaction = db.BeginTransaction (deferred: true);
 			using var command = db.CreateCommand ();
 
+			var fields = filenames ? "s.filenames" : "s.envelope,s.subject,s.author,s.recipient,s.cc,s.bcc,s.sent";
+
 			command.Transaction = transaction;
 			command.CommandText = projected ? @"SELECT p.uid,p.key,
 				CASE WHEN s.key IS NULL THEN (SELECT payload FROM entries WHERE kind=1 AND key=p.key) END,
-				s.flags,s.known,s.envelope,s.subject,s.author,s.recipient,s.cc,s.bcc,s.sent
+				s.flags,s.known," + fields + @"
 				FROM page_members p LEFT JOIN search_values s ON s.folder=p.folder AND s.uid=p.uid AND s.key=p.key
 				WHERE p.folder=$folder ORDER BY p.uid,p.key" :
 				"SELECT uid,key,(SELECT payload FROM entries WHERE kind=1 AND entries.key=page_members.key)" + Members + " ORDER BY uid,key";
