@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Offline IMAP caches index decoded envelopes and attachment filenames during
+  synchronization. Cached envelope and flag searches can reuse the index.
+
 * Offline IMAP caches use Gmail's message and thread identifiers for
   `EmailId` and `ThreadId` when the server does not advertise OBJECTID.
 

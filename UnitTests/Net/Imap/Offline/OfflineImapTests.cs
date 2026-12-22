@@ -711,6 +711,13 @@ namespace UnitTests.Net.Imap.Offline {
 
 				Assert.That (reader.GetFolders ().Single ().Key, Is.EqualTo (key));
 
+				using (var db = new SqliteConnection (new SqliteConnectionStringBuilder { DataSource = Path.Combine (directory, "account.db"), Pooling = false }.ToString ())) {
+					db.Open ();
+					using var command = db.CreateCommand ();
+					command.CommandText = "SELECT count(*) FROM search_values WHERE subject='message ' || uid";
+					Assert.That (command.ExecuteScalar (), Is.EqualTo (page.Count), "Refresh must index the decoded subjects before any search.");
+				}
+
 				var cached = reader.GetSummaries (key, 0, 2, SortOrder.Descending);
 
 				Assert.That (cached.Select (m => m.Key), Is.EqualTo (page.Select (m => m.Key)));
@@ -2463,6 +2470,114 @@ namespace UnitTests.Net.Imap.Offline {
 		}
 
 		[Test]
+		public void TestDecodedSearchValuesAfterLegacyWrites ()
+		{
+			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
+			var folder = Guid.NewGuid ();
+			var envelope = new Envelope {
+				Date = new DateTimeOffset (2025, 4, 2, 0, 30, 0, TimeSpan.FromHours (10)),
+				Subject = "Re: Gcc A\u0308", InReplyTo = "parent@example.org", MessageId = "child@example.org"
+			};
+			envelope.From.Add (new MimeKit.MailboxAddress ("Andr\u00e9", "from@example.org"));
+			envelope.Sender.Add (new MimeKit.MailboxAddress ("Sender", "sender@example.org"));
+			envelope.ReplyTo.Add (new MimeKit.MailboxAddress ("Reply", "reply@example.org"));
+			envelope.To.Add (new MimeKit.MailboxAddress ("To", "to@example.org"));
+			envelope.Cc.Add (new MimeKit.MailboxAddress ("Cc", "copy@example.org"));
+			envelope.Bcc.Add (new MimeKit.MailboxAddress ("Bcc", "blind@example.org"));
+
+			try {
+				SeedDeferredInbox (directory, folder, 3, null);
+				using var db = new SqliteConnection (new SqliteConnectionStringBuilder { DataSource = Path.Combine (directory, "account.db"), Pooling = false }.ToString ());
+				db.Open ();
+				using var command = db.CreateCommand ();
+				command.CommandText = @"UPDATE entries SET payload=json_set(payload,'$.Envelope',$env,'$.BodyStructure',$body,
+					'$.KnownFlags',$known) WHERE kind=1 AND json_extract(payload,'$.Uid')=1;
+					UPDATE entries SET payload=json_remove(payload,'$.Envelope') WHERE kind=1 AND json_extract(payload,'$.Uid')=2;";
+				command.Parameters.AddWithValue ("$env", envelope.ToString ());
+				command.Parameters.AddWithValue ("$body", "(\"application\" \"pdf\" NIL NIL NIL \"base64\" 12 NIL (\"attachment\" (\"filename\" \"re\u0301sume\u0301.pdf\")) NIL NIL)");
+				command.Parameters.AddWithValue ("$known", (int) MessageFlags.Deleted);
+				command.ExecuteNonQuery ();
+
+				var query = SearchQuery.SubjectContains ("re: gcc \u00e4").And (SearchQuery.NotDeleted)
+					.And (SearchQuery.FromContains ("ANDRE\u0301")).And (SearchQuery.ToContains ("to@"))
+					.And (SearchQuery.CcContains ("copy@")).And (SearchQuery.BccContains ("blind@"))
+					.And (SearchQuery.SentOn (new DateTime (2025, 4, 2)));
+
+				for (int i = 0; i < 2; i++) {
+					using var account = new OfflineImapAccount (directory, "test", true);
+					var result = account.SearchIndex (folder, query);
+
+					Assert.That (result.Examined, Is.EqualTo (3));
+					Assert.That (result.Matches, Is.EqualTo (account.Search (folder, query).Matches.Select (item => item.Key)));
+					Assert.That (result.Matches, Has.Count.EqualTo (1));
+					Assert.That (result.UnknownCount, Is.EqualTo (1));
+					Assert.That (account.SearchIndex (folder, SearchQuery.Not (query)).UnknownCount, Is.EqualTo (1));
+				}
+
+				command.CommandText = @"SELECT sender,reply_to,in_reply_to,message_id,json_extract(filenames,'$[0]'),subject
+					FROM search_values WHERE uid=1";
+				using (var reader = command.ExecuteReader ()) {
+					Assert.That (reader.Read (), Is.True);
+					Assert.That (reader.GetString (0), Does.Contain ("sender@"));
+					Assert.That (reader.GetString (1), Does.Contain ("reply@"));
+					Assert.That (reader.GetString (2), Does.Contain ("parent@"));
+					Assert.That (reader.GetString (3), Does.Contain ("child@"));
+					Assert.That (reader.GetString (4), Is.EqualTo ("r\u00e9sum\u00e9.pdf"));
+					Assert.That (reader.GetString (5), Is.EqualTo ("Re: Gcc \u00c4"));
+				}
+
+				command.CommandText = @"INSERT OR REPLACE INTO entries SELECT kind,key,json_replace(payload,'$.Envelope','invalid')
+					FROM entries WHERE kind=1 AND json_extract(payload,'$.Uid')=1;
+					DELETE FROM entries WHERE kind=1 AND json_extract(payload,'$.Uid')=2;";
+				command.ExecuteNonQuery ();
+				using var reopened = new OfflineImapAccount (directory, "test", true);
+				var changed = reopened.SearchIndex (folder, query);
+				Assert.That (changed.Examined, Is.EqualTo (2));
+				Assert.That (changed.Matches, Is.Empty);
+				Assert.That (changed.UnknownCount, Is.EqualTo (1));
+			} finally {
+				Directory.Delete (directory, true);
+			}
+		}
+
+		[Test]
+		public void TestSearchBackfillDoesNotRestoreReplacedRows ()
+		{
+			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
+			var folder = Guid.NewGuid ();
+
+			try {
+				SeedDeferredInbox (directory, folder, 1500, null);
+				using var db = new SqliteConnection (new SqliteConnectionStringBuilder { DataSource = Path.Combine (directory, "account.db"), Pooling = false }.ToString ());
+				db.Open ();
+				using var command = db.CreateCommand ();
+				using var account = new OfflineImapAccount (directory, "test", true);
+				using var stop = new CancellationTokenSource ();
+
+				Assert.Throws<OperationCanceledException> (() => account.SearchIndex (folder, SearchQuery.SubjectContains ("cached"), (examined, keys, unknown) => {
+					if (examined == 50) {
+						command.CommandText = @"UPDATE entries SET payload=replace(payload,'cached','changed')
+							WHERE kind=1 AND json_extract(payload,'$.Uid')=1";
+						command.ExecuteNonQuery ();
+					}
+					if (examined >= 1100)
+						stop.Cancel ();
+				}, stop.Token));
+
+				command.CommandText = "SELECT count(*) FROM search_values";
+				Assert.That (command.ExecuteScalar (), Is.InRange (1L, 1099L));
+				var resumed = account.SearchIndex (folder, SearchQuery.SubjectContains ("changed"));
+				Assert.That (resumed.Matches, Has.Count.EqualTo (1));
+				Assert.That (resumed.Examined, Is.EqualTo (1500));
+				Assert.That (command.ExecuteScalar (), Is.EqualTo (1500));
+				account.QueueAddFlags (resumed.Matches[0], MessageFlags.Deleted);
+				Assert.That (account.SearchIndex (folder, SearchQuery.NotDeleted.And (SearchQuery.SubjectContains ("changed"))).Matches, Is.Empty);
+			} finally {
+				Directory.Delete (directory, true);
+			}
+		}
+
+		[Test]
 		public void TestPartialSearchEvidenceAfterRestart ()
 		{
 			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
@@ -2788,6 +2903,13 @@ namespace UnitTests.Net.Imap.Offline {
 				Assert.That (result.Examined, Is.EqualTo (count));
 				Assert.That (result.Matches.Count, Is.EqualTo (kind == "flags" ? count : 50));
 				Assert.That (result.UnknownCount, Is.EqualTo (kind == "text" ? count - 50 : 0));
+				if (kind == "subject") {
+					timer.Restart ();
+					var warm = account.SearchIndex (folder, query);
+					TestContext.Out.WriteLine ($"Indexed subject: total {timer.ElapsedMilliseconds} ms");
+					Assert.That (warm.Matches, Is.EqualTo (result.Matches));
+					Assert.That (warm.UnknownCount, Is.Zero);
+				}
 			} finally {
 				Directory.Delete (directory, true);
 			}

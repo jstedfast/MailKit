@@ -970,8 +970,10 @@ namespace MailKit.Net.Imap.Offline {
 
 			var hits = new List<(long Date, uint Uid, Guid Key)> ();
 
-			foreach (var item in GetSearchRows (folderKey, cancellationToken)) {
+			foreach (var row in GetSearchRows (folderKey, false, cancellationToken)) {
 				cancellationToken.ThrowIfCancellationRequested ();
+
+				var item = row.Item;
 
 				if (item.Envelope == null || (excludeDeleted && ((item.Flags & MessageFlags.Deleted) != 0 ||
 					((item.Fields & MessageSummaryItems.Flags) == 0 && (item.KnownFlags & MessageFlags.Deleted) == 0))))

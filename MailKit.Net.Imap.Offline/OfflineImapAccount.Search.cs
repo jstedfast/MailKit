@@ -34,6 +34,7 @@ using System.Collections.Generic;
 using MimeKit;
 
 using MailKit.Search;
+using SearchRow = MailKit.Net.Imap.Offline.OfflineImapDatabase.SearchRow;
 
 namespace MailKit.Net.Imap.Offline {
 	public sealed partial class OfflineImapAccount
@@ -118,6 +119,49 @@ namespace MailKit.Net.Imap.Offline {
 				return SearchContent.Original;
 
 			return query.Term is SearchTerm.BodyContains or SearchTerm.MessageContains ? SearchContent.Original | SearchContent.Parts : SearchContent.None;
+		}
+
+		static bool CanUseSearchValues (SearchQuery query)
+		{
+			if (query is BinarySearchQuery binary)
+				return CanUseSearchValues (binary.Left) && CanUseSearchValues (binary.Right);
+
+			if (query is UnarySearchQuery unary)
+				return CanUseSearchValues (unary.Operand);
+
+			return query.Term is SearchTerm.SubjectContains or SearchTerm.FromContains or SearchTerm.ToContains or
+				SearchTerm.CcContains or SearchTerm.BccContains or SearchTerm.SentBefore or SearchTerm.SentOn or
+				SearchTerm.SentSince or SearchTerm.Seen or SearchTerm.NotSeen or SearchTerm.Flagged or SearchTerm.NotFlagged or
+				SearchTerm.Deleted or SearchTerm.NotDeleted or SearchTerm.Answered or SearchTerm.NotAnswered or
+				SearchTerm.Draft or SearchTerm.NotDraft or SearchTerm.Recent or SearchTerm.NotRecent or SearchTerm.New or
+				SearchTerm.All or SearchTerm.Uid;
+		}
+
+		// Normalize the local needles once, without changing the expression sent to IMAP.
+		static SearchQuery NormalizeEnvelopeTerms (SearchQuery query)
+		{
+			if (query is BinarySearchQuery binary) {
+				var left = NormalizeEnvelopeTerms (binary.Left);
+				var right = NormalizeEnvelopeTerms (binary.Right);
+
+				return left == binary.Left && right == binary.Right ? query : new BinarySearchQuery (binary.Term, left, right);
+			}
+
+			if (query is UnarySearchQuery unary) {
+				var operand = NormalizeEnvelopeTerms (unary.Operand);
+
+				return operand == unary.Operand ? query : new UnarySearchQuery (unary.Term, operand);
+			}
+
+			if (query is TextSearchQuery text && text.Term is SearchTerm.SubjectContains or SearchTerm.FromContains or
+				SearchTerm.ToContains or SearchTerm.CcContains or SearchTerm.BccContains) {
+				var normalized = text.Text.Normalize ();
+
+				if (normalized != text.Text)
+					return new TextSearchQuery (text.Term, normalized);
+			}
+
+			return query;
 		}
 
 		void RecordContentChange (string reference)
@@ -210,22 +254,23 @@ namespace MailKit.Net.Imap.Offline {
 			var version = SearchVersion (folderKey);
 			var content = Interlocked.Read (ref contentRevision);
 			var uses = GetSearchContent (query);
+			var local = NormalizeEnvelopeTerms (query);
 			var matches = new List<Guid> ();
 			var unknown = new List<(Guid, uint)> ();
 			int examined = 0, published = 0, last = 0;
 			HashSet<Guid>? shared = null;
 
-			foreach (var item in GetSearchRows (folderKey, cancellationToken)) {
+			foreach (var row in GetSearchRows (folderKey, CanUseSearchValues (query), cancellationToken)) {
 				cancellationToken.ThrowIfCancellationRequested ();
 
-				using var evaluation = new CachedSearch (this, item, cancellationToken);
+				using var evaluation = new CachedSearch (this, row, cancellationToken);
 
-				if ((uses & SearchContent.Parts) != 0 && item.PartCacheKey != Guid.Empty)
-					(shared ??= new HashSet<Guid> ()).Add (item.PartCacheKey);
+				if ((uses & SearchContent.Parts) != 0 && row.Item.PartCacheKey != Guid.Empty)
+					(shared ??= new HashSet<Guid> ()).Add (row.Item.PartCacheKey);
 
-				switch (evaluation.Match (query)) {
-				case true: matches.Add (item.Key); break;
-				case null: unknown.Add ((item.Key, item.Uid)); break;
+				switch (evaluation.Match (local)) {
+				case true: matches.Add (row.Key); break;
+				case null: unknown.Add ((row.Key, row.Uid)); break;
 				}
 
 				examined++;
@@ -243,9 +288,9 @@ namespace MailKit.Net.Imap.Offline {
 			return new OfflineImapSearchIndex (this, folderKey, query, version, content, uses, shared, matches, unknown, examined);
 		}
 
-		IEnumerable<OfflineImapMessage> GetSearchRows (Guid folderKey, CancellationToken cancellationToken)
+		IEnumerable<SearchRow> GetSearchRows (Guid folderKey, bool projected, CancellationToken cancellationToken)
 		{
-			IEnumerator<OfflineImapMessage>? rows = null;
+			IEnumerator<SearchRow>? rows = null;
 
 			try {
 				bool hasRow;
@@ -262,9 +307,10 @@ namespace MailKit.Net.Imap.Offline {
 						var edits = deferredEdits.Values.Where (m => m.FolderKey == folderKey).ToDictionary (m => m.Key);
 						var tail = pendingMessages.Where (m => m.FolderKey == folderKey).Select (m => edits[m.Key].Clone ()).ToArray ();
 
-						rows = store.ReadSearchRows (folderKey, edits, new HashSet<Guid> (hiddenMessages), cancellationToken).Concat (tail).GetEnumerator ();
+						rows = store.ReadSearchRows (folderKey, edits, new HashSet<Guid> (hiddenMessages), projected, cancellationToken)
+							.Concat (tail.Select (item => new SearchRow (item))).GetEnumerator ();
 					} else {
-						rows = summaryIndex.GetSearchRows (folderKey).GetEnumerator ();
+						rows = summaryIndex.GetSearchRows (folderKey).Select (item => new SearchRow (item)).GetEnumerator ();
 					}
 
 					// Establish the SQLite read snapshot before the journal projection can change.
@@ -322,15 +368,16 @@ namespace MailKit.Net.Imap.Offline {
 
 			var matches = new List<OfflineImapMessage> ();
 			var unknown = new List<OfflineImapMessage> ();
+			var local = NormalizeEnvelopeTerms (query);
 
-			foreach (var item in GetSearchRows (folderKey, cancellationToken)) {
+			foreach (var row in GetSearchRows (folderKey, false, cancellationToken)) {
 				cancellationToken.ThrowIfCancellationRequested ();
 
-				using var evaluation = new CachedSearch (this, item, cancellationToken);
+				using var evaluation = new CachedSearch (this, row, cancellationToken);
 
-				switch (evaluation.Match (query)) {
-				case true: matches.Add (item); break;
-				case null: unknown.Add (item); break;
+				switch (evaluation.Match (local)) {
+				case true: matches.Add (row.Item); break;
+				case null: unknown.Add (row.Item); break;
 				}
 			}
 
@@ -771,19 +818,19 @@ namespace MailKit.Net.Imap.Offline {
 		{
 			readonly CancellationToken cancellationToken;
 			readonly OfflineImapAccount account;
-			readonly OfflineImapMessage item;
-			readonly Envelope? envelope;
+			readonly SearchRow row;
 			MimeMessage? message;
 			bool loaded;
 
-			public CachedSearch (OfflineImapAccount account, OfflineImapMessage item, CancellationToken cancellationToken)
+			public CachedSearch (OfflineImapAccount account, SearchRow row, CancellationToken cancellationToken)
 			{
 				this.cancellationToken = cancellationToken;
 				this.account = account;
-				this.item = item;
+				this.row = row;
+			}
 
-				if (item.Envelope != null)
-					Envelope.TryParse (item.Envelope, out envelope);
+			OfflineImapMessage Item {
+				get { return row.Item; }
 			}
 
 			MimeMessage? GetMessage ()
@@ -791,11 +838,11 @@ namespace MailKit.Net.Imap.Offline {
 				if (!loaded) {
 					loaded = true;
 
-					if (!File.Exists (account.ContentPath (item.Key)))
+					if (!File.Exists (account.ContentPath (row.Key)))
 						return null;
 
 					try {
-						using var stream = account.OpenContent (item.Key);
+						using var stream = account.OpenContent (row.Key);
 						message = MimeMessage.Load (stream, cancellationToken);
 					} catch (FileNotFoundException) {
 						// A summary can exist before its body has been downloaded.
@@ -847,7 +894,7 @@ namespace MailKit.Net.Imap.Offline {
 				if (part is not BodyPartText body || body.IsAttachment)
 					return null;
 
-				var key = item.PartCacheKey == Guid.Empty ? item.Key : item.PartCacheKey;
+				var key = Item.PartCacheKey == Guid.Empty ? row.Key : Item.PartCacheKey;
 				var path = account.PartReferencePath (key, GetSection (body));
 
 				if (!File.Exists (path))
@@ -876,10 +923,10 @@ namespace MailKit.Net.Imap.Offline {
 					return raw.BodyParts.OfType<TextPart> ().Any (part => !part.IsAttachment && Contains (part.Text, term.Text));
 				}
 
-				if (headers && item.HeaderValues?.Values.Any (values => values.Any (value => Contains (value, term.Text))) == true)
+				if (headers && Item.HeaderValues?.Values.Any (values => values.Any (value => Contains (value, term.Text))) == true)
 					return true;
 
-				if (item.BodyStructure == null || !BodyPart.TryParse (item.BodyStructure, out var root) || root == null)
+				if (Item.BodyStructure == null || !BodyPart.TryParse (Item.BodyStructure, out var root) || root == null)
 					return null;
 
 				var match = MatchCachedBody (root, term.Text);
@@ -890,18 +937,18 @@ namespace MailKit.Net.Imap.Offline {
 
 			bool? HasFlag (MessageFlags flag)
 			{
-				if ((item.Flags & flag) != 0)
+				if ((row.Flags & flag) != 0)
 					return true;
 
-				return (item.Fields & MessageSummaryItems.Flags) != 0 || (item.KnownFlags & flag) != 0 ? false : (bool?) null;
+				return (row.KnownFlags & flag) != 0 ? false : (bool?) null;
 			}
 
 			bool? HasKeyword (string keyword)
 			{
-				if (item.Keywords.Contains (keyword, StringComparer.OrdinalIgnoreCase))
+				if (Item.Keywords.Contains (keyword, StringComparer.OrdinalIgnoreCase))
 					return true;
 
-				if (HasFlag (MessageFlags.UserDefined).HasValue || item.AbsentKeywords?.Contains (keyword, StringComparer.OrdinalIgnoreCase) == true)
+				if (HasFlag (MessageFlags.UserDefined).HasValue || Item.AbsentKeywords?.Contains (keyword, StringComparer.OrdinalIgnoreCase) == true)
 					return false;
 
 				return null;
@@ -925,10 +972,10 @@ namespace MailKit.Net.Imap.Offline {
 				}
 
 				if (query is UidSearchQuery uid)
-					return item.Uid == 0 ? (bool?) null : uid.Uids.Any (u => u.Id == item.Uid);
+					return row.Uid == 0 ? (bool?) null : uid.Uids.Any (u => u.Id == row.Uid);
 
 				if (query is HeaderSearchQuery header) {
-					if (item.HeaderValues != null && item.HeaderValues.TryGetValue (header.Field.ToUpperInvariant (), out var values))
+					if (Item.HeaderValues != null && Item.HeaderValues.TryGetValue (header.Field.ToUpperInvariant (), out var values))
 						return values.Any (value => Contains (value, header.Value));
 
 					var raw = GetMessage ();
@@ -940,11 +987,12 @@ namespace MailKit.Net.Imap.Offline {
 					switch (term.Term) {
 					case SearchTerm.Keyword: return HasKeyword (term.Text);
 					case SearchTerm.NotKeyword: return !HasKeyword (term.Text);
-					case SearchTerm.SubjectContains: return envelope == null ? (bool?) null : Contains (envelope.Subject, term.Text);
-					case SearchTerm.FromContains: return envelope == null ? (bool?) null : Contains (envelope.From.ToString (), term.Text);
-					case SearchTerm.ToContains: return envelope == null ? (bool?) null : Contains (envelope.To.ToString (), term.Text);
-					case SearchTerm.CcContains: return envelope == null ? (bool?) null : Contains (envelope.Cc.ToString (), term.Text);
-					case SearchTerm.BccContains: return envelope == null ? (bool?) null : Contains (envelope.Bcc.ToString (), term.Text);
+					case SearchTerm.SubjectContains:
+					case SearchTerm.FromContains:
+					case SearchTerm.ToContains:
+					case SearchTerm.CcContains:
+					case SearchTerm.BccContains:
+						return row.Contains (term);
 					case SearchTerm.BodyContains:
 					case SearchTerm.MessageContains:
 						return MatchContent (term);
@@ -953,7 +1001,7 @@ namespace MailKit.Net.Imap.Offline {
 				}
 
 				if (query is DateSearchQuery date) {
-					var d = query.Term == SearchTerm.SentBefore || query.Term == SearchTerm.SentOn || query.Term == SearchTerm.SentSince ? envelope?.Date : item.InternalDate;
+					var d = query.Term == SearchTerm.SentBefore || query.Term == SearchTerm.SentOn || query.Term == SearchTerm.SentSince ? row.Sent : Item.InternalDate;
 
 					if (!d.HasValue)
 						return null;
@@ -968,9 +1016,9 @@ namespace MailKit.Net.Imap.Offline {
 
 				if (query is NumericSearchQuery number) {
 					switch (query.Term) {
-					case SearchTerm.ModSeq: return item.ModSeq.HasValue ? item.ModSeq.Value >= number.Value : (bool?) null;
-					case SearchTerm.LargerThan: return item.Size.HasValue ? (ulong) item.Size.Value > number.Value : (bool?) null;
-					case SearchTerm.SmallerThan: return item.Size.HasValue ? (ulong) item.Size.Value < number.Value : (bool?) null;
+					case SearchTerm.ModSeq: return Item.ModSeq.HasValue ? Item.ModSeq.Value >= number.Value : (bool?) null;
+					case SearchTerm.LargerThan: return Item.Size.HasValue ? (ulong) Item.Size.Value > number.Value : (bool?) null;
+					case SearchTerm.SmallerThan: return Item.Size.HasValue ? (ulong) Item.Size.Value < number.Value : (bool?) null;
 					default: return null;
 					}
 				}

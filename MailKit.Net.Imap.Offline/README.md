@@ -8,6 +8,16 @@ can resolve candidates with verified UIDs, but does not override pending edits.
 Fetching uncached content, refreshing the mailbox and replaying edits require
 an authenticated IMAP connection.
 
+SQLite caches keep decoded envelope fields and attachment filenames alongside
+the original summaries. Search text is normalized to Unicode NFC both when
+indexing and when matching envelope terms locally. Original summaries and
+server queries are unchanged. `SearchIndex` can scan envelope and flag predicates
+without deserializing every summary. It fills missing index rows in batches
+when searching older caches; cancellation preserves completed batches. No
+message bodies or additional IMAP fields are downloaded to build the index.
+Filenames are stored only when BODYSTRUCTURE is available, not exposed as
+a search predicate.
+
 ## Cache compatibility and backup
 
 The built-in SQLite store opens **schema 1** for the same account identity.

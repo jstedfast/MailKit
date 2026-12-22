@@ -111,8 +111,10 @@ namespace MailKit.Net.Imap.Offline {
 				command.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;";
 				command.ExecuteNonQuery ();
 
-				if (existing)
+				if (existing) {
+					EnsureSearchIndex (command);
 					return;
+				}
 
 				using var transaction = connection.BeginTransaction ();
 				command.Transaction = transaction;
@@ -127,6 +129,7 @@ namespace MailKit.Net.Imap.Offline {
 				CreatePageIndex (command);
 				CreateCoverageIndex (command);
 				CreateArrivalIndex (command);
+				CreateSearchIndex (command);
 
 				command.CommandText = "CREATE TABLE summary_policies (folder TEXT PRIMARY KEY, items INTEGER NOT NULL, previews INTEGER NOT NULL, headers TEXT NOT NULL) WITHOUT ROWID";
 				command.ExecuteNonQuery ();
@@ -721,8 +724,15 @@ namespace MailKit.Net.Imap.Offline {
 			return command.ExecuteScalar () is string folder ? Guid.Parse (folder) : (Guid?) null;
 		}
 
-		public IEnumerable<OfflineImapMessage> ReadSearchRows (Guid folderKey, Dictionary<Guid, OfflineImapMessage> edits,
-			HashSet<Guid> hidden, CancellationToken cancellationToken)
+		/// <summary>
+		/// Enumerates a consistent mailbox snapshot, applying journal edits before matching.
+		/// </summary>
+		/// <remarks>
+		/// Projected rows are valid only until the enumerator advances. Missing projections
+		/// are filled in independent transactions; cancellation retains committed batches.
+		/// </remarks>
+		internal IEnumerable<SearchRow> ReadSearchRows (Guid folderKey, Dictionary<Guid, OfflineImapMessage> edits,
+			HashSet<Guid> hidden, bool projected, CancellationToken cancellationToken)
 		{
 			// A separate WAL reader keeps one snapshot across batches without
 			// monopolizing the account connection while searching MIME content.
@@ -736,33 +746,51 @@ namespace MailKit.Net.Imap.Offline {
 			using var command = db.CreateCommand ();
 
 			command.Transaction = transaction;
-			command.CommandText = "SELECT uid,key,(SELECT payload FROM entries WHERE kind=1 AND entries.key=page_members.key)" +
-				Members + " AND (uid,key)>($uid,$key) ORDER BY uid,key LIMIT 256";
+			command.CommandText = projected ? @"SELECT p.uid,p.key,
+				CASE WHEN s.key IS NULL THEN (SELECT payload FROM entries WHERE kind=1 AND key=p.key) END,
+				s.flags,s.known,s.envelope,s.subject,s.author,s.recipient,s.cc,s.bcc,s.sent
+				FROM page_members p LEFT JOIN search_values s ON s.folder=p.folder AND s.uid=p.uid AND s.key=p.key
+				WHERE p.folder=$folder ORDER BY p.uid,p.key" :
+				"SELECT uid,key,(SELECT payload FROM entries WHERE kind=1 AND entries.key=page_members.key)" + Members + " ORDER BY uid,key";
 			command.Parameters.AddWithValue ("$folder", folderKey.ToString ("D"));
 
-			var uid = command.Parameters.AddWithValue ("$uid", 0L);
-			var key = command.Parameters.AddWithValue ("$key", "");
-			int count;
+			using var reader = command.ExecuteReader ();
+			using var writer = new SqliteConnection (connection.ConnectionString);
+			var missing = new List<(string, SearchRow)> ();
 
-			do {
-				count = 0;
+			while (reader.Read ()) {
+				cancellationToken.ThrowIfCancellationRequested ();
 
-				using var reader = command.ExecuteReader ();
+				var id = Guid.ParseExact (reader.GetString (1), "N");
 
-				while (reader.Read ()) {
-					cancellationToken.ThrowIfCancellationRequested ();
-					count++;
+				if (hidden.Contains (id))
+					continue;
 
-					var name = reader.GetString (1);
-					var id = Guid.ParseExact (name, "N");
+				if (edits.TryGetValue (id, out var edit)) {
+					yield return new SearchRow (edit.Clone ());
+				} else if (projected && !reader.IsDBNull (3)) {
+					yield return new SearchRow (reader, id, reader.GetInt64 (0));
+				} else {
+					var payload = reader.GetString (2);
+					var row = new SearchRow (Read (payload, OfflineImapJsonContext.Default.OfflineImapMessage));
 
-					uid.Value = reader.GetInt64 (0);
-					key.Value = name;
+					yield return row;
 
-					if (!hidden.Contains (id))
-						yield return edits.TryGetValue (id, out var item) ? item.Clone () : Read (reader.GetString (2), OfflineImapJsonContext.Default.OfflineImapMessage);
+					if (!projected)
+						continue;
+
+					if (writer.State != System.Data.ConnectionState.Open)
+						writer.Open ();
+
+					missing.Add ((payload, row));
+
+					if (missing.Count == 1024)
+						BackfillSearchValues (writer, missing, cancellationToken);
 				}
-			} while (count == 256);
+			}
+
+			if (missing.Count != 0)
+				BackfillSearchValues (writer, missing, cancellationToken);
 		}
 
 		public Dictionary<uint, OfflineImapMessage> GetPageMessages (Guid folderKey, IList<UniqueId> page)
@@ -950,16 +978,20 @@ namespace MailKit.Net.Imap.Offline {
 			return reused;
 		}
 
-		static void WriteMessages (SqliteCommand command, IEnumerable<OfflineImapMessage> messages, CancellationToken cancellationToken)
+		static void WriteMessages (SqliteCommand command, IEnumerable<OfflineImapMessage> messages, CancellationToken cancellationToken, bool staging = false)
 		{
+			using var index = staging ? null : SearchWriter (command.Transaction!);
 			var key = command.Parameters.Add ("$key", SqliteType.Text);
 			var payload = command.Parameters.Add ("$payload", SqliteType.Text);
 
 			foreach (var message in messages) {
 				cancellationToken.ThrowIfCancellationRequested ();
+
 				key.Value = message.Key.ToString ("N");
 				payload.Value = JsonSerializer.Serialize (message, OfflineImapJsonContext.Default.OfflineImapMessage);
-				command.ExecuteNonQuery ();
+
+				if (command.ExecuteNonQuery () != 0 && index != null)
+					WriteSearchValues (index, new SearchRow (message));
 			}
 		}
 
@@ -971,7 +1003,7 @@ namespace MailKit.Net.Imap.Offline {
 			command.Transaction = transaction;
 			command.CommandText = "INSERT INTO temp.delta VALUES ($key,$payload,(SELECT payload FROM entries WHERE kind=1 AND key=$key))";
 
-			WriteMessages (command, messages, cancellationToken);
+			WriteMessages (command, messages, cancellationToken, staging: true);
 			transaction.Commit ();
 		}
 
@@ -1064,6 +1096,15 @@ namespace MailKit.Net.Imap.Offline {
 			if (applyStaged) {
 				command.CommandText = "INSERT OR REPLACE INTO entries SELECT 1,key,payload FROM temp.delta";
 				command.ExecuteNonQuery ();
+
+				using var index = SearchWriter (transaction);
+				command.CommandText = "SELECT payload FROM temp.delta";
+				using var reader = command.ExecuteReader ();
+
+				while (reader.Read ()) {
+					cancellationToken.ThrowIfCancellationRequested ();
+					WriteSearchValues (index, new SearchRow (Read (reader.GetString (0), OfflineImapJsonContext.Default.OfflineImapMessage)));
+				}
 			}
 
 			cancellationToken.ThrowIfCancellationRequested ();
@@ -1330,6 +1371,7 @@ namespace MailKit.Net.Imap.Offline {
 		static void WriteDiff (SqliteCommand command, Dictionary<(EntryKind Kind, string Key), string> previous,
 			Dictionary<(EntryKind Kind, string Key), string> next)
 		{
+			using var index = SearchWriter (command.Transaction!);
 			var kind = command.Parameters.Add ("$kind", SqliteType.Integer);
 			var key = command.Parameters.Add ("$key", SqliteType.Text);
 
@@ -1353,6 +1395,9 @@ namespace MailKit.Net.Imap.Offline {
 					key.Value = row.Key.Key;
 					payload.Value = row.Value;
 					command.ExecuteNonQuery ();
+
+					if (row.Key.Kind == EntryKind.Message)
+						WriteSearchValues (index, new SearchRow (Read (row.Value, OfflineImapJsonContext.Default.OfflineImapMessage)));
 				}
 			}
 
