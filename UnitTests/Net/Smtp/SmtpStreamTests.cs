@@ -63,8 +63,8 @@ namespace UnitTests.Net.Smtp {
 			using (var stream = new SmtpStream (new DummyNetworkStream (), new NullProtocolLogger ())) {
 				var buffer = new byte[16];
 
-				Assert.Throws<NotImplementedException> (() => stream.Read (buffer, 0, buffer.Length));
-				Assert.ThrowsAsync<NotImplementedException> (async () => await stream.ReadAsync (buffer, 0, buffer.Length));
+				Assert.Throws<NotImplementedException> (() => _ = stream.Read (buffer, 0, buffer.Length));
+				Assert.ThrowsAsync<NotImplementedException> (() => stream.ReadAsync (buffer, 0, buffer.Length));
 			}
 		}
 

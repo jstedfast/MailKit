@@ -24,6 +24,7 @@
 // THE SOFTWARE.
 //
 
+using MailKit.Security;
 using MailKit.Security.Ntlm;
 
 namespace UnitTests.Security.Ntlm {
@@ -38,6 +39,40 @@ namespace UnitTests.Security.Ntlm {
 			Assert.Throws<ArgumentNullException> (() => new NtlmTargetInfo (null, 0, 24, true));
 			Assert.Throws<ArgumentOutOfRangeException> (() => new NtlmTargetInfo (buffer, -1, 24, true));
 			Assert.Throws<ArgumentOutOfRangeException> (() => new NtlmTargetInfo (buffer, 0, 25, true));
+		}
+
+		[TestCase (1, 10)]
+		[TestCase (6, 3)]
+		[TestCase (7, 6)]
+		[TestCase (8, 10)]
+		[TestCase (0, 1)]
+		public void TestInvalidAttributeLength (int attribute, int size)
+		{
+			var buffer = new byte[24];
+			buffer[2] = (byte) attribute;
+			buffer[4] = (byte) size;
+
+			var ex = Assert.Throws<SaslException> (() => new NtlmTargetInfo (buffer, 2, 12, true));
+			Assert.That (ex.ErrorCode, Is.EqualTo (SaslErrorCode.InvalidChallenge));
+		}
+
+		[Test]
+		public void TestTruncatedTerminator ([Range (0, 3)] int remaining)
+		{
+			var buffer = new NtlmTargetInfo { Flags = 2 }.Encode (true);
+			var ex = Assert.Throws<SaslException> (() => new NtlmTargetInfo (buffer, 0, buffer.Length - 4 + remaining, true));
+			Assert.That (ex.ErrorCode, Is.EqualTo (SaslErrorCode.InvalidChallenge));
+		}
+
+		[Test]
+		public void TestUnsignedAttributeLength ()
+		{
+			var original = new NtlmTargetInfo { SingleHost = new byte[32768], Flags = 2 };
+			var buffer = original.Encode (true);
+			var decoded = new NtlmTargetInfo (buffer, 0, buffer.Length, true);
+
+			Assert.That (decoded.SingleHost, Has.Length.EqualTo (32768));
+			Assert.That (decoded.Flags, Is.EqualTo (2));
 		}
 
 #if false

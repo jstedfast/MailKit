@@ -5,9 +5,6 @@
 * Offline IMAP caches use Gmail's message and thread identifiers for
   `EmailId` and `ThreadId` when the server does not advertise OBJECTID.
 
-* Fixed a `NullReferenceException` when a forced disconnect races with
-  network stream cleanup, and preserved completion of pending socket I/O.
-
 * Offline IMAP flag replay no longer blocks later edits when the server
   confirms that a missing cached message was expunged from its mailbox.
 
@@ -22,10 +19,27 @@
 * Offline IMAP accounts can enumerate cached server UIDs without loading
   message summaries or locking the SQLite cache for a whole-folder scan.
 
+## MailKit 5.2.0 (2026-12-21)
+
+MailKit now depends on MimeKit.Core 5.2.0, which includes security fixes for
+MIME parsing, header processing and TNEF decoding. See the
+[MimeKit release notes](https://github.com/jstedfast/MimeKit/blob/master/ReleaseNotes.md)
+for details.
+
+### Security Fixes
+
+* Fixed quadratic memory and CPU use when parsing deeply nested IMAP
+  body structures and serialized `BodyPart` trees.
+* Fixed a hang or exception when processing malformed TargetInfo attributes
+  during NTLM authentication. MailKit now rejects the invalid challenge.
+
+### Bug Fixes
+
+* Fixed a `NullReferenceException` when a forced disconnect races with
+  network stream cleanup, and preserved completion of pending socket I/O.
 * Fixed a `NullReferenceException` when disposing an unconnected IMAP client
   with connection duration metrics enabled. Disposal after disconnect no
   longer records a second duration.
-
 * A rejected IMAP SELECT or EXAMINE now closes the previously selected folder
   locally instead of leaving `IsOpen` true.
 

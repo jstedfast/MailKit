@@ -2151,9 +2151,11 @@ namespace MailKit.Net.Imap {
 			do {
 				var (body, hasChildren) = ParseBodyPart (engine, format, path, cancellationToken);
 
+				if (parents.Count > 0)
+					body?.SetChildPartSpecifier (parents.Peek ());
+
 				if (hasChildren && body != null) {
 					parents.Push ((body, 1));
-					path = body.GetChildPartSpecifier (1);
 					continue;
 				}
 
@@ -2171,7 +2173,6 @@ namespace MailKit.Net.Imap {
 						if (token.Type == ImapTokenType.OpenParen) {
 							// Empty () children still occupy a part number.
 							parents.Push ((parent, index + 1));
-							path = parent.GetChildPartSpecifier (index + 1);
 							break;
 						}
 
@@ -2198,9 +2199,11 @@ namespace MailKit.Net.Imap {
 			do {
 				var (body, hasChildren) = await ParseBodyPartAsync (engine, format, path, cancellationToken).ConfigureAwait (false);
 
+				if (parents.Count > 0)
+					body?.SetChildPartSpecifier (parents.Peek ());
+
 				if (hasChildren && body != null) {
 					parents.Push ((body, 1));
-					path = body.GetChildPartSpecifier (1);
 					continue;
 				}
 
@@ -2218,7 +2221,6 @@ namespace MailKit.Net.Imap {
 						if (token.Type == ImapTokenType.OpenParen) {
 							// Empty () children still occupy a part number.
 							parents.Push ((parent, index + 1));
-							path = parent.GetChildPartSpecifier (index + 1);
 							break;
 						}
 

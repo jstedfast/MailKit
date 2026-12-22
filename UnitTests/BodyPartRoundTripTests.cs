@@ -35,7 +35,7 @@ namespace UnitTests {
 	[TestFixture]
 	public class BodyPartRoundTripTests
 	{
-		static string Quote (string? value) => value == null ? "<null>" : "[" + value + "]";
+		static string Quote (string value) => value == null ? "<null>" : "[" + value + "]";
 
 		static void Dump (StringBuilder builder, ParameterList parameters)
 		{
@@ -43,7 +43,7 @@ namespace UnitTests {
 				builder.Append (' ').Append (Quote (parameter.Name)).Append ('=').Append (Quote (parameter.Value));
 		}
 
-		static void Dump (StringBuilder builder, ContentDisposition? disposition, string[]? languages, Uri? location)
+		static void Dump (StringBuilder builder, ContentDisposition disposition, string[] languages, Uri location)
 		{
 			builder.Append (" disposition=");
 
@@ -65,7 +65,7 @@ namespace UnitTests {
 			builder.Append ('\n');
 		}
 
-		static void Dump (StringBuilder builder, BodyPart? part, string indent)
+		static void Dump (StringBuilder builder, BodyPart part, string indent)
 		{
 			if (part == null) {
 				builder.Append (indent).Append ("<null part>\n");
@@ -102,7 +102,7 @@ namespace UnitTests {
 		}
 
 		// Produces a canonical dump of every property so that two body parts can be compared for equality.
-		static string Dump (BodyPart? part)
+		static string Dump (BodyPart part)
 		{
 			var builder = new StringBuilder ();
 
@@ -139,7 +139,7 @@ namespace UnitTests {
 			int count = 0;
 
 			foreach (var text in EnvelopeRoundTripTests.ExtractCorpus ("BODYSTRUCTURE", "BODY")) {
-				BodyPart? body;
+				BodyPart body;
 
 				try {
 					using var engine = EnvelopeRoundTripTests.CreateEngine (text);
