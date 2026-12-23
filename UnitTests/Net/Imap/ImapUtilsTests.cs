@@ -885,6 +885,27 @@ namespace UnitTests.Net.Imap {
 			}
 		}
 
+		[TestCase (false)]
+		[TestCase (true)]
+		public async Task TestParseEnvelopeWithMultipleParents (bool async)
+		{
+			const string parents = "<one@example.org> <two@example.org>";
+			const string text = "(NIL NIL NIL NIL NIL NIL NIL NIL \"" + parents + "\" NIL)\r\n";
+			using var memory = new MemoryStream (Encoding.ASCII.GetBytes (text), false);
+			using var tokenizer = new ImapStream (memory, new NullProtocolLogger ());
+			using var engine = new ImapEngine (null);
+
+			engine.SetStream (tokenizer);
+			var envelope = async ? await ImapUtils.ParseEnvelopeAsync (engine, CancellationToken.None) :
+				ImapUtils.ParseEnvelope (engine, CancellationToken.None);
+
+			Assert.That (envelope.InReplyTo, Is.EqualTo ("one@example.org"));
+			Assert.That (envelope.RawInReplyTo, Is.EqualTo (parents));
+
+			envelope.InReplyTo = "replacement@example.org";
+			Assert.That (envelope.RawInReplyTo, Is.Null);
+		}
+
 		// This tests the work-around for issue #669
 		[Test]
 		public void TestParseEnvelopeWithMissingMessageId ()
