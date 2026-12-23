@@ -47,6 +47,8 @@ namespace MailKit {
 	/// </remarks>
 	public class Envelope
 	{
+		string? inReplyTo;
+
 		/// <summary>
 		/// Initializes a new instance of the <see cref="MailKit.Envelope"/> class.
 		/// </summary>
@@ -132,14 +134,33 @@ namespace MailKit {
 		}
 
 		/// <summary>
-		/// The Message-Id that the message is replying to.
+		/// Gets or sets the first Message-Id that the message is replying to.
 		/// </summary>
 		/// <remarks>
-		/// The Message-Id that the message is replying to.
+		/// When an IMAP server returns multiple identifiers, this property contains
+		/// only the first identifier, without angle brackets.
 		/// </remarks>
 		/// <value>The Message-Id that the message is replying to.</value>
 		public string? InReplyTo {
-			get; set;
+			get { return inReplyTo; }
+			set {
+				inReplyTo = value;
+				RawInReplyTo = null;
+			}
+		}
+
+		/// <summary>
+		/// Gets the complete In-Reply-To string returned by IMAP, including any additional parents.
+		/// </summary>
+		internal string? RawInReplyTo { get; private set; }
+
+		/// <summary>
+		/// Records the IMAP In-Reply-To value and extracts the first identifier for threading.
+		/// </summary>
+		internal void SetInReplyTo (string value)
+		{
+			inReplyTo = MimeUtils.EnumerateReferences (value).FirstOrDefault ();
+			RawInReplyTo = value;
 		}
 
 		/// <summary>

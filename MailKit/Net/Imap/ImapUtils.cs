@@ -25,7 +25,6 @@
 //
 
 using System;
-using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Diagnostics;
@@ -2584,7 +2583,7 @@ namespace MailKit.Net.Imap {
 			token = engine.PeekToken (cancellationToken);
 			if (token.Type != ImapTokenType.CloseParen) {
 				if ((nstring = ReadNStringToken (engine, format, false, cancellationToken)) != null)
-					envelope.InReplyTo = MimeUtils.EnumerateReferences (nstring).FirstOrDefault ();
+					envelope.SetInReplyTo (nstring);
 
 				// Note: Some broken IMAP servers will forget to include the Message-Id token (I guess if the header isn't set?).
 				//
@@ -2638,7 +2637,7 @@ namespace MailKit.Net.Imap {
 			token = await engine.PeekTokenAsync (cancellationToken).ConfigureAwait (false);
 			if (token.Type != ImapTokenType.CloseParen) {
 				if ((nstring = await ReadNStringTokenAsync (engine, format, false, cancellationToken).ConfigureAwait (false)) != null)
-					envelope.InReplyTo = MimeUtils.EnumerateReferences (nstring).FirstOrDefault ();
+					envelope.SetInReplyTo (nstring);
 
 				// Note: Some broken IMAP servers will forget to include the Message-Id token (I guess if the header isn't set?).
 				//
