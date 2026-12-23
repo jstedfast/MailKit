@@ -2470,6 +2470,46 @@ namespace UnitTests.Net.Imap.Offline {
 		}
 
 		[Test]
+		public async Task TestSearchSummaryIdentifiersAfterRestartAsync ()
+		{
+			const string references = "References: <ancestor@example.org>\r\n\r\n";
+			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
+			var commands = CreateCommands ();
+			Guid folder;
+
+			Add (commands, ListCommand, Inbox);
+			Add (commands, "EXAMINE INBOX", SelectResponse (10, 2, 0));
+			Add (commands, "FETCH 1:2 (UID FLAGS ENVELOPE BODY.PEEK[HEADER.FIELDS (REFERENCES)])",
+				"* 1 FETCH (UID 1 FLAGS () ENVELOPE (NIL NIL NIL NIL NIL NIL NIL NIL \"<one@example.org> <two@example.org>\" \"<child@example.org>\") " +
+				$"BODY[HEADER.FIELDS (REFERENCES)] {{{references.Length}}}\r\n{references})\r\n" + Summary (2, 2, 0));
+
+			try {
+				using var client = new ImapClient { TagPrefix = 'A' };
+				var policy = new OfflineImapSummaryPolicy (MessageSummaryItems.References);
+
+				await ConnectAsync (client, commands, false, false);
+				using (var account = new OfflineImapAccount (directory, "test", true, policy)) {
+					await account.DiscoverFoldersAsync (client);
+					folder = account.GetFolders ().Single ().Key;
+					await account.RefreshFirstPageAsync (client, folder, new[] { OrderBy.Index }, 2);
+				}
+
+				using var reopened = new OfflineImapAccount (directory, "test", true);
+				var child = SearchQuery.HeaderContains ("Message-ID", "<child@example.org>");
+				var parent = SearchQuery.HeaderContains ("in-reply-to", "<TWO@example.org>");
+				var ancestor = SearchQuery.HeaderContains ("References", "<ancestor@example.org>");
+				var result = reopened.Search (folder, child.And (parent).And (ancestor));
+
+				Assert.That (result.Matches.Single ().Uid, Is.EqualTo (1));
+				Assert.That (reopened.Search (folder, SearchQuery.Not (parent)).Matches.Single ().Uid, Is.EqualTo (2));
+				Assert.That (reopened.SearchIndex (folder, SearchQuery.Not (ancestor)).UnknownCount, Is.EqualTo (1));
+				Assert.That (reopened.SearchIndex (folder, SearchQuery.HeaderContains ("Message-ID", "comment")).UnknownCount, Is.EqualTo (2));
+			} finally {
+				Directory.Delete (directory, true);
+			}
+		}
+
+		[Test]
 		public void TestDecodedSearchValuesAfterLegacyWrites ()
 		{
 			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
@@ -2510,6 +2550,8 @@ namespace UnitTests.Net.Imap.Offline {
 					using var account = new OfflineImapAccount (directory, "test", true);
 					var names = account.EnumerateCachedAttachmentNames (folder).ToArray ();
 					var result = account.SearchIndex (folder, query);
+					var parent = SearchQuery.HeaderContains ("In-Reply-To", "<parent@example.org>");
+					var other = SearchQuery.HeaderContains ("In-Reply-To", "<other@example.org>");
 
 					Assert.That (names[0].Key, Is.EqualTo (result.Matches.Single ()));
 					Assert.That (names[0].FileNames, Is.EqualTo (new[] { "r\u00e9sum\u00e9.pdf" }));
@@ -2521,6 +2563,9 @@ namespace UnitTests.Net.Imap.Offline {
 					Assert.That (result.Matches, Has.Count.EqualTo (1));
 					Assert.That (result.UnknownCount, Is.EqualTo (1));
 					Assert.That (account.SearchIndex (folder, SearchQuery.Not (query)).UnknownCount, Is.EqualTo (1));
+
+					Assert.That (account.Search (folder, parent).Matches.Single ().Uid, Is.EqualTo (1));
+					Assert.That (account.Search (folder, SearchQuery.Not (other)).Unknown.Select (m => m.Uid), Does.Contain (1u));
 				}
 
 				command.CommandText = @"SELECT sender,reply_to,in_reply_to,message_id,json_extract(filenames,'$[0]'),subject

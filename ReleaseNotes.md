@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Offline IMAP searches for bracketed message identifiers use cached ENVELOPE
+  and References data, including additional In-Reply-To identifiers.
+
 * Offline IMAP caches index decoded envelopes and attachment filenames during
   synchronization. Cached envelope and flag searches can reuse the index.
   `EnumerateCachedAttachmentNames` reads the indexed filenames by membership.

@@ -467,6 +467,7 @@ namespace MailKit.Net.Imap.Offline {
 			if ((summary.Fields & MessageSummaryItems.Envelope) != 0) {
 				message.Envelope = summary.Envelope?.ToString ();
 				message.MessageId = summary.Envelope?.MessageId;
+				message.RawInReplyTo = summary.Envelope?.RawInReplyTo;
 			}
 
 			if ((summary.Fields & MessageSummaryItems.BodyStructure) != 0)

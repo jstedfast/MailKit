@@ -153,6 +153,13 @@ namespace MailKit.Net.Imap.Offline {
 				return operand == unary.Operand ? query : new UnarySearchQuery (unary.Term, operand);
 			}
 
+			if (query is HeaderSearchQuery header) {
+				var field = header.Field.ToUpperInvariant ();
+
+				if (field != header.Field)
+					return new HeaderSearchQuery (field, header.Value);
+			}
+
 			if (query is TextSearchQuery text && text.Term is SearchTerm.SubjectContains or SearchTerm.FromContains or
 				SearchTerm.ToContains or SearchTerm.CcContains or SearchTerm.BccContains) {
 				var normalized = text.Text.Normalize ();
@@ -908,6 +915,43 @@ namespace MailKit.Net.Imap.Offline {
 				return HeadersContain (message.Headers, field, text) || (message.Body != null && HeadersContain (message.Body.Headers, field, text));
 			}
 
+			static bool MatchesIdentifier (string? id, string value)
+			{
+				return id != null && id.Length == value.Length - 2 &&
+					string.Compare (id, 0, value, 1, id.Length, StringComparison.OrdinalIgnoreCase) == 0;
+			}
+
+			bool? MatchIdentifier (string field, string value)
+			{
+				// Parsed summary fields cannot rule out arbitrary substrings in comments or folding.
+				if (value.Length < 5 || value[0] != '<' || value[value.Length - 1] != '>' ||
+					value.IndexOf ('@', 2, value.Length - 4) < 0 ||
+					value.IndexOf ('>', 1) != value.Length - 1 || value.IndexOf ('<', 1) >= 0)
+					return null;
+
+				switch (field) {
+				case "MESSAGE-ID" when row.Decoded != null:
+					return MatchesIdentifier (row.Decoded.MessageId, value);
+				case "REFERENCES" when Item.References != null:
+					foreach (var reference in Item.References) {
+						if (MatchesIdentifier (reference, value))
+							return true;
+					}
+					return false;
+				case "IN-REPLY-TO" when row.Decoded != null:
+					if (MatchesIdentifier (row.Decoded.InReplyTo, value))
+						return true;
+
+					if (Item.RawInReplyTo != null)
+						return Contains (Item.RawInReplyTo, value);
+
+					// Legacy caches may have discarded additional parents.
+					return row.Decoded.InReplyTo == null ? false : (bool?) null;
+				default:
+					return null;
+				}
+			}
+
 			bool? MatchCachedBody (BodyPart part, string text)
 			{
 				cancellationToken.ThrowIfCancellationRequested ();
@@ -1010,8 +1054,11 @@ namespace MailKit.Net.Imap.Offline {
 					return row.Uid == 0 ? (bool?) null : uid.Uids.Any (u => u.Id == row.Uid);
 
 				if (query is HeaderSearchQuery header) {
-					if (Item.HeaderValues != null && Item.HeaderValues.TryGetValue (header.Field.ToUpperInvariant (), out var values))
+					if (Item.HeaderValues != null && Item.HeaderValues.TryGetValue (header.Field, out var values))
 						return values.Any (value => Contains (value, header.Value));
+
+					if (MatchIdentifier (header.Field, header.Value) is bool match)
+						return match;
 
 					var raw = GetMessage ();
 

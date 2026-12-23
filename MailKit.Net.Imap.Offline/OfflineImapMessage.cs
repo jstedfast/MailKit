@@ -184,6 +184,12 @@ namespace MailKit.Net.Imap.Offline {
 		public string? Envelope { get; set; }
 
 		/// <summary>
+		/// The complete In-Reply-To value from IMAP. Older envelopes retained only the first identifier.
+		/// </summary>
+		[JsonInclude, JsonIgnore (Condition = JsonIgnoreCondition.WhenWritingNull)]
+		internal string? RawInReplyTo { get; set; }
+
+		/// <summary>
 		/// Serialized MIME body structure.
 		/// </summary>
 		/// <remarks>
