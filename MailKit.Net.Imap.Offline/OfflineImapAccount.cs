@@ -1133,11 +1133,26 @@ namespace MailKit.Net.Imap.Offline {
 
 		string ContentPath (Guid key)
 		{
+			if (database is OfflineImapDatabase { HasPrefetchedContent: true } && protector == null) {
+				var path = PrefetchPath (key);
+
+				if (File.Exists (path))
+					return path;
+			}
+
+			return ReferencePath (key);
+		}
+
+		string ReferencePath (Guid key)
+		{
 			return Path.Combine (bodies, key.ToString ("N") + ".ref");
 		}
 
 		string BlobPath (string reference)
 		{
+			if (reference.EndsWith (".auto", StringComparison.Ordinal))
+				return reference;
+
 			var digest = File.ReadAllText (reference);
 
 			if (digest.Length != 64 || !Enumerable.All (digest, c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
@@ -1148,7 +1163,7 @@ namespace MailKit.Net.Imap.Offline {
 
 		void CacheContent (Guid key, Stream stream)
 		{
-			CacheContent (ContentPath (key), stream);
+			CacheContent (ReferencePath (key), stream);
 		}
 
 		string PartPath (Guid key, string section)

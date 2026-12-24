@@ -117,6 +117,8 @@ namespace MailKit.Net.Imap.Offline {
 						throw new InvalidDataException ("The offline trigram index is incomplete. Preserve this directory for recovery.");
 
 					hasSearchTrigrams = artifacts == 6;
+					command.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='prefetched'";
+					HasPrefetchedContent = command.ExecuteScalar () != null;
 				} else {
 					// .NET Framework uses the system SQLite, which may lack FTS5 or contentless-delete support.
 					command.CommandText = "SELECT 1 FROM pragma_module_list WHERE name='fts5'";

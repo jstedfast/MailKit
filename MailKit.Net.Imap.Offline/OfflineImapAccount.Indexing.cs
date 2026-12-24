@@ -189,6 +189,7 @@ namespace MailKit.Net.Imap.Offline {
 
 						scan = false;
 						existing = Directory.EnumerateFiles (account.bodies, "*.ref")
+							.Concat (Directory.EnumerateFiles (account.bodies, "*.auto"))
 							.Concat (Directory.EnumerateFiles (account.bodies, "*.part")).GetEnumerator ();
 					}
 				}

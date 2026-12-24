@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* `OfflineImapAccount.PrefetchMessagesAsync` downloads small originals for
+  offline search without marking them read. Its account-wide budget expires
+  older automatic copies first. `OpenRetainedContent` keeps an opened
+  message in the ordinary content cache instead.
+
 * `OfflineImapAccount.ContentIndexer` lets applications index cached MIME
   content in background batches and retain complete text sections received
   while generating previews. `GetCachedSearchTextAsync` can read that text

@@ -527,10 +527,11 @@ namespace MailKit.Net.Imap.Offline {
 			if (content != null) {
 				CacheContent (op.ResultKey, content);
 			} else if (op.Kind == OfflineImapOperationKind.Copy || op.Kind == OfflineImapOperationKind.Move) {
-				var path = ContentPath (op.MessageKey);
+				RetainPrefetched (op.MessageKey);
+				var path = ReferencePath (op.MessageKey);
 
 				if (File.Exists (path)) {
-					File.Copy (path, ContentPath (op.ResultKey));
+					File.Copy (path, ReferencePath (op.ResultKey));
 				}
 			}
 		}

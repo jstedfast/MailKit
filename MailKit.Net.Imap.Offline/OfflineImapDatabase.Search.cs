@@ -44,6 +44,75 @@ namespace MailKit.Net.Imap.Offline {
 		/// </summary>
 		internal bool SupportsContentIndex => hasSearchTrigrams;
 
+		/// <summary>
+		/// Gets whether this account has ever reserved space for automatic downloads.
+		/// </summary>
+		internal bool HasPrefetchedContent { get; private set; }
+
+		/// <summary>
+		/// Gets the original MIME bytes charged to the account's automatic download budget.
+		/// </summary>
+		internal long PrefetchedBytes ()
+		{
+			if (!HasPrefetchedContent)
+				return 0;
+
+			using var command = connection.CreateCommand ();
+
+			command.CommandText = "SELECT coalesce(sum(size),0) FROM prefetched";
+			return (long) command.ExecuteScalar ()!;
+		}
+
+		/// <summary>
+		/// Enumerates automatic downloads from the oldest IMAP internal date across all mailboxes.
+		/// </summary>
+		internal IEnumerable<(Guid Key, long Received, long Size)> OldestPrefetched ()
+		{
+			if (!HasPrefetchedContent)
+				yield break;
+
+			using var command = connection.CreateCommand ();
+
+			command.CommandText = "SELECT key,received,size FROM prefetched ORDER BY received,key";
+			using var reader = command.ExecuteReader ();
+
+			while (reader.Read ())
+				yield return (Guid.ParseExact (reader.GetString (0), "N"), reader.GetInt64 (1), reader.GetInt64 (2));
+		}
+
+		/// <summary>
+		/// Charges the original before publishing its file so a restart cannot lose track of its size.
+		/// </summary>
+		internal void ReservePrefetch (Guid key, long received, long size)
+		{
+			using var command = connection.CreateCommand ();
+
+			if (!HasPrefetchedContent) {
+				command.CommandText = @"CREATE TABLE prefetched (key TEXT PRIMARY KEY, received INTEGER NOT NULL, size INTEGER NOT NULL) WITHOUT ROWID;
+					CREATE INDEX prefetch_age ON prefetched(received,key);";
+				command.ExecuteNonQuery ();
+				HasPrefetchedContent = true;
+			}
+
+			command.CommandText = "INSERT OR REPLACE INTO prefetched VALUES ($key,$received,$size)";
+			command.Parameters.AddWithValue ("$key", key.ToString ("N"));
+			command.Parameters.AddWithValue ("$received", received);
+			command.Parameters.AddWithValue ("$size", size);
+			command.ExecuteNonQuery ();
+		}
+
+		/// <summary>
+		/// Releases the automatic download budget after promotion or eviction.
+		/// </summary>
+		internal void ReleasePrefetch (Guid key)
+		{
+			using var command = connection.CreateCommand ();
+
+			command.CommandText = "DELETE FROM prefetched WHERE key=$key";
+			command.Parameters.AddWithValue ("$key", key.ToString ("N"));
+			command.ExecuteNonQuery ();
+		}
+
 		static string? TrigramPhrase (string text)
 		{
 			if (text.Length < 3 || text.Any (c => c == '\0' || c > 127))

@@ -2316,7 +2316,7 @@ namespace MailKit.Net.Imap.Offline {
 
 				cancellationToken.ThrowIfCancellationRequested ();
 
-				CacheContent (section == null ? ContentPath (messageKey) : PartPath (messageKey, section), stream);
+				CacheContent (section == null ? ReferencePath (messageKey) : PartPath (messageKey, section), stream);
 			} finally {
 				if (!gateHeld)
 					gate.Release ();

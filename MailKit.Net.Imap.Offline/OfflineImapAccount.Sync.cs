@@ -271,6 +271,7 @@ namespace MailKit.Net.Imap.Offline {
 		/// </summary>
 		/// <remarks>
 		/// Parses the cached original, requesting it from the worker only on a cache miss.
+		/// Automatically downloaded originals move to the regular cache when opened.
 		/// Use <see cref="OpenContent"/> for a cache-only read of the original bytes.
 		/// </remarks>
 		/// <param name="messageKey">The local message key.</param>
@@ -313,7 +314,7 @@ namespace MailKit.Net.Imap.Offline {
 		{
 			await EnsureContentAsync (RequiredKey (messageKey), cancellationToken).ConfigureAwait (false);
 
-			using var stream = OpenContent (messageKey);
+			using var stream = OpenRetainedContent (messageKey, cancellationToken);
 
 			return await MimeMessage.LoadAsync (stream, cancellationToken).ConfigureAwait (false);
 		}
@@ -1092,7 +1093,7 @@ namespace MailKit.Net.Imap.Offline {
 			int dot = link.Name.IndexOf ('.');
 
 			return dot != -1 && Guid.TryParseExact (link.Name.Substring (0, dot), "N", out var key) &&
-				(link.Extension == ".ref" ? messages : parts).Contains (key);
+				(link.Extension == ".part" ? parts : messages).Contains (key);
 		}
 
 		/// <summary>
@@ -1137,12 +1138,21 @@ namespace MailKit.Net.Imap.Offline {
 
 				var directory = new DirectoryInfo (bodies);
 				var references = directory.GetFiles ("*.ref").Concat (directory.GetFiles ("*.part")).ToLookup (file => BlobPath (file.FullName), StringComparer.Ordinal);
-				var files = directory.GetFiles ("*.blob").OrderBy (file => file.LastAccessTimeUtc).ToArray ();
+				var files = directory.GetFiles ("*.blob").Concat (directory.GetFiles ("*.auto")).OrderBy (file => file.LastAccessTimeUtc).ToArray ();
 				var total = files.Sum (file => file.Length);
 
 				foreach (var file in files) {
 					if (total <= byteBudget)
 						break;
+
+					if (file.Extension == ".auto") {
+						if (!IsPinned (file, messages, parts) && database is OfflineImapDatabase { HasPrefetchedContent: true } cache) {
+							var size = file.Length;
+							RemovePrefetched (cache, Guid.ParseExact (Path.GetFileNameWithoutExtension (file.Name), "N"));
+							total -= size;
+						}
+						continue;
+					}
 
 					var links = references[file.FullName];
 

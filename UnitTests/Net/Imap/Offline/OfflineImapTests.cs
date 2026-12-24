@@ -2692,6 +2692,14 @@ namespace UnitTests.Net.Imap.Offline {
 
 			try {
 				SeedDeferredInbox (directory, folder, 5, null);
+				using (var db = new SqliteConnection (new SqliteConnectionStringBuilder { DataSource = Path.Combine (directory, "account.db"), Pooling = false }.ToString ())) {
+					using var command = db.CreateCommand ();
+
+					db.Open ();
+					command.CommandText = "UPDATE entries SET payload=json_set(payload,'$.InternalDate','2025-02-01T00:00:00Z') WHERE kind=1";
+					command.ExecuteNonQuery ();
+				}
+
 				using var indexer = new OfflineImapAccount.ContentIndexer ();
 				using (var account = new OfflineImapAccount (directory, "test", true, OfflineImapSummaryPolicy.Reader)) {
 					using var client = new ImapClient { TagPrefix = 'A' };
@@ -2721,8 +2729,96 @@ namespace UnitTests.Net.Imap.Offline {
 
 				Assert.That (text.Text, Does.EndWith ("caf\u00e9 needle"));
 				Assert.That (rich.Text, Is.EqualTo (html));
+
+				using (var client = new ImapClient { TagPrefix = 'A' }) {
+					commands = CreateCommands ();
+					Add (commands, "EXAMINE INBOX", SelectResponse (10, 5, 0));
+					await ConnectAsync (client, commands, false, false);
+					await client.Inbox.OpenAsync (FolderAccess.ReadOnly);
+
+					Assert.That (await reopened.PrefetchMessagesAsync (client, folder, new[] { ids[0], ids[4] }, 2048, 4096), Is.Zero);
+				}
+
 				Assert.That (reopened.TrimContent (0), Is.Zero);
 				Assert.That (reopened.SearchCachedUids (folder, 10, query).Matches, Is.Empty);
+			} finally {
+				Directory.Delete (directory, true);
+			}
+		}
+
+		[Test]
+		public async Task TestPrefetchExpiresOldestUnpinnedOriginalAcrossFoldersAsync ()
+		{
+			const string raw = "Subject: test\r\n\r\nneedle";
+			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
+			var inbox = Guid.NewGuid ();
+			var trash = Guid.NewGuid ();
+			var commands = CreateCommands ();
+			var ids = Enumerable.Range (1, 6).Select (i => new UniqueId (10, (uint) i)).ToArray ();
+			var query = SearchQuery.BodyContains ("needle");
+			int budget = 4 * raw.Length;
+
+			Add (commands, "EXAMINE INBOX", SelectResponse (10, 6, 0));
+			Add (commands, "UID FETCH 1:4 (BODY.PEEK[])", string.Concat (Enumerable.Range (1, 4).Select (i =>
+				$"* {i} FETCH (UID {i} BODY[] {{{raw.Length}}}\r\n{raw})\r\n")));
+			Add (commands, "EXAMINE Trash", SelectResponse (10, 3, 0));
+			Add (commands, "UID FETCH 1:2 (BODY.PEEK[])", $"* 1 FETCH (UID 1 BODY[] {{{raw.Length}}}\r\n{raw})\r\n" +
+				$"* 2 FETCH (BODY[] {{{raw.Length}}}\r\n{raw} UID 2)\r\n");
+			Add (commands, "UID FETCH 3 (BODY.PEEK[])", "* 3 FETCH (UID 3 BODY[] {4}\r\npart)\r\n");
+			Add (commands, "EXAMINE INBOX", SelectResponse (10, 6, 0));
+
+			try {
+				SeedDeferredInbox (directory, inbox, 6, null);
+				SeedDeferredFolder (directory, trash, "Trash", FolderAttributes.Trash, 3, 6, null);
+				SeedCachedOriginal (directory, 5, raw);
+				using (var db = new SqliteConnection (new SqliteConnectionStringBuilder { DataSource = Path.Combine (directory, "account.db"), Pooling = false }.ToString ())) {
+					using var command = db.CreateCommand ();
+
+					db.Open ();
+					command.CommandText = @"UPDATE entries SET payload=json_set(payload,
+						'$.Size', $size + (key=printf('%032x',6)), '$.InternalDate',
+						printf('2025-01-%02dT00:00:00Z',CASE WHEN key>printf('%032x',6) THEN 10+json_extract(payload,'$.Uid')
+						ELSE 7-json_extract(payload,'$.Uid') END)) WHERE kind=1";
+					command.Parameters.AddWithValue ("$size", raw.Length);
+					command.ExecuteNonQuery ();
+				}
+
+				using var client = new ImapClient { TagPrefix = 'A' };
+
+				await ConnectAsync (client, commands, false, false);
+				await client.Inbox.OpenAsync (FolderAccess.ReadOnly);
+				using (var account = new OfflineImapAccount (directory, "test", true)) {
+					Assert.That (await account.PrefetchMessagesAsync (client, inbox, ids, raw.Length, budget), Is.EqualTo (4));
+					Assert.That (await account.PrefetchMessagesAsync (client, inbox, ids, raw.Length, budget), Is.Zero);
+					var rows = account.GetSummaries (inbox, 0, 6, SortOrder.Ascending);
+
+					using var opened = account.OpenRetainedContent (rows[1].Key);
+					Assert.That (opened.Length, Is.EqualTo (raw.Length));
+					account.QueueAddFlags (rows[3].Key, MessageFlags.Flagged);
+				}
+
+				using var reopened = new OfflineImapAccount (directory, "test", true);
+				using var indexer = new OfflineImapAccount.ContentIndexer ();
+
+				indexer.Attach (reopened);
+				while (indexer.HasPendingWork)
+					indexer.ProcessBatch (reopened);
+				Assert.That (reopened.SearchCachedUids (inbox, 10, query).Matches, Is.EqualTo (ids.Take (5)));
+
+				await client.GetFolder (SpecialFolder.Trash).OpenAsync (FolderAccess.ReadOnly);
+				Assert.That (await reopened.PrefetchMessagesAsync (client, trash, ids.Take (2).ToArray (), raw.Length, budget), Is.EqualTo (2));
+				Assert.That (await reopened.PrefetchMessagesAsync (client, trash, new[] { ids[2] }, raw.Length, budget), Is.Zero);
+				Assert.That (reopened.SearchCachedUids (trash, 10, query).Matches, Is.EqualTo (ids.Take (2)));
+				Assert.That (reopened.SearchCachedUids (inbox, 10, query).Matches, Is.EqualTo (new[] { ids[0], ids[1], ids[3], ids[4] }));
+
+				await client.Inbox.OpenAsync (FolderAccess.ReadOnly);
+				Assert.That (await reopened.PrefetchMessagesAsync (client, inbox, ids, raw.Length, budget), Is.Zero);
+				// Shrinking the budget must work even when the requested UID is already retained.
+				Assert.That (await reopened.PrefetchMessagesAsync (client, inbox, new[] { ids[1] }, raw.Length, 2 * raw.Length), Is.Zero);
+				Assert.That (reopened.SearchCachedUids (inbox, 10, query).Matches, Is.EqualTo (new[] { ids[1], ids[3], ids[4] }));
+				Assert.That (reopened.SearchCachedUids (trash, 10, query).Matches, Is.EqualTo (new[] { ids[1] }));
+				Assert.That (reopened.TrimContent (0), Is.EqualTo (raw.Length));
+				Assert.That (reopened.SearchCachedUids (inbox, 10, query).Matches, Is.EqualTo (new[] { ids[3] }));
 			} finally {
 				Directory.Delete (directory, true);
 			}
