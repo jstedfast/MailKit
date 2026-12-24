@@ -25,7 +25,6 @@
 //
 
 using System;
-using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -39,41 +38,66 @@ using MailKit.Search;
 namespace MailKit.Net.Imap.Offline {
 	sealed partial class OfflineImapDatabase
 	{
-		void EnsureSearchIndex (SqliteCommand command)
+		static string? EnvelopeFilter (SearchQuery query, int depth = 0)
 		{
-			command.CommandText = @"SELECT count(*) FROM sqlite_master WHERE (type='table' AND name='search_values')
-				OR (type='trigger' AND name IN ('search_insert','search_update','search_delete'))";
-			long artifacts = (long) command.ExecuteScalar ()!;
+			// Only a necessary condition can exclude a membership. A missing envelope must still be evaluated.
+			if (depth >= 32)
+				return null;
 
-			if (artifacts == 4)
-				return;
+			if (query is BinarySearchQuery binary) {
+				var left = EnvelopeFilter (binary.Left, depth + 1);
+				var right = EnvelopeFilter (binary.Right, depth + 1);
 
-			if (artifacts != 0)
-				throw new InvalidDataException ("The offline search index is incomplete. Preserve this directory for recovery.");
+				if (binary.Term == SearchTerm.And)
+					return left == null || right == null ? left ?? right : $"({left} AND {right})";
 
-			using var transaction = connection.BeginTransaction ();
+				return left != null && right != null ? $"({left} OR {right})" : null;
+			}
 
-			command.Transaction = transaction;
-			CreateSearchIndex (command);
-			transaction.Commit ();
+			if (query is not TextSearchQuery term || term.Text.Length < 3)
+				return null;
+
+			var column = term.Term switch {
+				SearchTerm.SubjectContains => "subject",
+				SearchTerm.FromContains => "author",
+				SearchTerm.ToContains => "recipient",
+				SearchTerm.CcContains => "cc",
+				SearchTerm.BccContains => "bcc",
+				_ => null
+			};
+
+			if (column == null || term.Text.Any (c => c == '\0' || c > 127))
+				return null;
+
+			return column + ":\"" + term.Text.ToUpperInvariant ().Replace ("\"", "\"\"") + "\"";
 		}
 
-		static void CreateSearchIndex (SqliteCommand command)
+		void CreateSearchIndex (SqliteCommand command)
 		{
-			// Older clients can still write this cache. Invalidate even on INSERT OR REPLACE,
-			// which does not necessarily fire a DELETE trigger for the old membership.
-			command.CommandText = @"CREATE TABLE IF NOT EXISTS search_values (
-					folder TEXT NOT NULL, uid INTEGER NOT NULL, key TEXT NOT NULL UNIQUE,
+			// INSERT OR REPLACE does not necessarily fire a DELETE trigger for the old membership.
+			command.CommandText = @"CREATE TABLE search_values (
+					id INTEGER PRIMARY KEY, folder TEXT NOT NULL, uid INTEGER NOT NULL, key TEXT NOT NULL UNIQUE,
 					flags INTEGER NOT NULL, known INTEGER NOT NULL, envelope INTEGER NOT NULL,
 					subject TEXT, author TEXT, recipient TEXT, cc TEXT, bcc TEXT, sent TEXT,
-					sender TEXT, reply_to TEXT, in_reply_to TEXT, message_id TEXT, filenames TEXT,
-					PRIMARY KEY(folder,uid,key)) WITHOUT ROWID;
-				CREATE TRIGGER IF NOT EXISTS search_insert AFTER INSERT ON entries WHEN new.kind=1 BEGIN
+					sender TEXT, reply_to TEXT, in_reply_to TEXT, message_id TEXT, filenames TEXT);
+				CREATE TRIGGER search_insert AFTER INSERT ON entries WHEN new.kind=1 BEGIN
 					DELETE FROM search_values WHERE key=new.key; END;
-				CREATE TRIGGER IF NOT EXISTS search_update AFTER UPDATE ON entries WHEN old.kind=1 OR new.kind=1 BEGIN
+				CREATE TRIGGER search_update AFTER UPDATE ON entries WHEN old.kind=1 OR new.kind=1 BEGIN
 					DELETE FROM search_values WHERE key=old.key OR key=new.key; END;
-				CREATE TRIGGER IF NOT EXISTS search_delete AFTER DELETE ON entries WHEN old.kind=1 BEGIN
+				CREATE TRIGGER search_delete AFTER DELETE ON entries WHEN old.kind=1 BEGIN
 					DELETE FROM search_values WHERE key=old.key; END;";
+			command.ExecuteNonQuery ();
+
+			if (!hasSearchTrigrams)
+				return;
+
+			command.CommandText = @"CREATE VIRTUAL TABLE search_trigrams USING fts5(subject,author,recipient,cc,bcc,
+					tokenize='trigram case_sensitive 1',content='',contentless_delete=1);
+				CREATE TRIGGER trigram_insert AFTER INSERT ON search_values WHEN new.envelope=1 BEGIN
+					INSERT INTO search_trigrams(rowid,subject,author,recipient,cc,bcc)
+					VALUES(new.id,upper(new.subject),upper(new.author),upper(new.recipient),upper(new.cc),upper(new.bcc)); END;
+				CREATE TRIGGER trigram_delete AFTER DELETE ON search_values WHEN old.envelope=1 BEGIN
+					DELETE FROM search_trigrams WHERE rowid=old.id; END;";
 			command.ExecuteNonQuery ();
 		}
 
@@ -82,13 +106,16 @@ namespace MailKit.Net.Imap.Offline {
 			var cmd = transaction.Connection!.CreateCommand ();
 
 			cmd.Transaction = transaction;
-			cmd.CommandText = @"INSERT OR REPLACE INTO search_values
+
+			// Entry writes invalidate the projection first. A competing backfill may already have restored it.
+			cmd.CommandText = @"INSERT INTO search_values (folder,uid,key,flags,known,envelope,subject,author,recipient,cc,bcc,sent,
+					sender,reply_to,in_reply_to,message_id,filenames)
 				SELECT $folder,$uid,$key,$flags,$known,$envelope,$subject,$author,$recipient,$cc,$bcc,$sent,
 					$sender,$reply,$reference,$id,$filenames";
 
 			if (backfill) {
 				// The WAL snapshot may predate a refresh, move or expunge.
-				cmd.CommandText += " WHERE EXISTS (SELECT 1 FROM entries WHERE kind=1 AND key=$key AND payload=$payload)";
+				cmd.CommandText += " WHERE EXISTS (SELECT 1 FROM entries WHERE kind=1 AND key=$key AND payload=$payload) ON CONFLICT(key) DO NOTHING";
 				cmd.Parameters.Add ("$payload", SqliteType.Text);
 			}
 
@@ -150,6 +177,7 @@ namespace MailKit.Net.Imap.Offline {
 				WriteSearchValues (writer, row);
 			}
 
+			token.ThrowIfCancellationRequested ();
 			transaction.Commit ();
 			batch.Clear ();
 		}
@@ -169,6 +197,20 @@ namespace MailKit.Net.Imap.Offline {
 			internal readonly Guid Key;
 			internal readonly uint Uid;
 			internal readonly MessageFlags Flags, KnownFlags;
+
+			/// <summary>
+			/// Gets whether the known envelope rules out this membership without evaluating its other fields.
+			/// </summary>
+			internal bool Excluded { get; }
+
+			/// <summary>
+			/// Counts a definite nonmatch in mailbox order without borrowing a payload or projected fields.
+			/// </summary>
+			internal SearchRow (Guid key)
+			{
+				Key = key;
+				Excluded = true;
+			}
 
 			/// <summary>
 			/// Decodes a detached message for immediate evaluation or durable indexing.

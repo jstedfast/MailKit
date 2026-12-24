@@ -267,17 +267,19 @@ namespace MailKit.Net.Imap.Offline {
 			int examined = 0, published = 0, last = 0;
 			HashSet<Guid>? shared = null;
 
-			foreach (var row in GetSearchRows (folderKey, CanUseSearchValues (query), cancellationToken)) {
+			foreach (var row in GetSearchRows (folderKey, CanUseSearchValues (query), cancellationToken, query: local)) {
 				cancellationToken.ThrowIfCancellationRequested ();
 
-				using var evaluation = new CachedSearch (this, row, cancellationToken);
+				if (!row.Excluded) {
+					using var evaluation = new CachedSearch (this, row, cancellationToken);
 
-				if ((uses & SearchContent.Parts) != 0 && row.Item.PartCacheKey != Guid.Empty)
-					(shared ??= new HashSet<Guid> ()).Add (row.Item.PartCacheKey);
+					if ((uses & SearchContent.Parts) != 0 && row.Item.PartCacheKey != Guid.Empty)
+						(shared ??= new HashSet<Guid> ()).Add (row.Item.PartCacheKey);
 
-				switch (evaluation.Match (local)) {
-				case true: matches.Add (row.Key); break;
-				case null: unknown.Add ((row.Key, row.Uid)); break;
+					switch (evaluation.Match (local)) {
+					case true: matches.Add (row.Key); break;
+					case null: unknown.Add ((row.Key, row.Uid)); break;
+					}
 				}
 
 				examined++;
@@ -330,7 +332,7 @@ namespace MailKit.Net.Imap.Offline {
 			}
 		}
 
-		IEnumerable<SearchRow> GetSearchRows (Guid folderKey, bool projected, CancellationToken cancellationToken, bool filenames = false)
+		IEnumerable<SearchRow> GetSearchRows (Guid folderKey, bool projected, CancellationToken cancellationToken, bool filenames = false, SearchQuery? query = null)
 		{
 			IEnumerator<SearchRow>? rows = null;
 
@@ -349,7 +351,7 @@ namespace MailKit.Net.Imap.Offline {
 						var edits = deferredEdits.Values.Where (m => m.FolderKey == folderKey).ToDictionary (m => m.Key);
 						var tail = pendingMessages.Where (m => m.FolderKey == folderKey).Select (m => edits[m.Key].Clone ()).ToArray ();
 
-						rows = store.ReadSearchRows (folderKey, edits, new HashSet<Guid> (hiddenMessages), projected, cancellationToken, filenames)
+						rows = store.ReadSearchRows (folderKey, edits, new HashSet<Guid> (hiddenMessages), projected, cancellationToken, filenames, query)
 							.Concat (tail.Select (item => new SearchRow (item))).GetEnumerator ();
 					} else {
 						rows = summaryIndex.GetSearchRows (folderKey).Select (item => new SearchRow (item)).GetEnumerator ();
@@ -412,8 +414,11 @@ namespace MailKit.Net.Imap.Offline {
 			var unknown = new List<OfflineImapMessage> ();
 			var local = NormalizeEnvelopeTerms (query);
 
-			foreach (var row in GetSearchRows (folderKey, false, cancellationToken)) {
+			foreach (var row in GetSearchRows (folderKey, false, cancellationToken, query: local)) {
 				cancellationToken.ThrowIfCancellationRequested ();
+
+				if (row.Excluded)
+					continue;
 
 				using var evaluation = new CachedSearch (this, row, cancellationToken);
 

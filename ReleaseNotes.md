@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Offline IMAP searches use SQLite FTS5 trigrams, when available, to skip
+  messages whose cached subject or address fields rule out a match.
+
 * Offline IMAP searches for bracketed message identifiers use cached ENVELOPE
   and References data, including additional In-Reply-To identifiers.
 

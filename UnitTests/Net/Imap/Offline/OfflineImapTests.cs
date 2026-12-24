@@ -2595,6 +2595,59 @@ namespace UnitTests.Net.Imap.Offline {
 		}
 
 		[Test]
+		public void TestSearchTrigramsPreserveUnknownEnvelopesAndSkipUnrelatedContent ()
+		{
+			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
+			var folder = Guid.NewGuid ();
+			var envelope = new Envelope { Subject = "Re: [Patch] \"AND\" C++" };
+			var subject = SearchQuery.SubjectContains ("ch] \"and\" c+");
+
+			try {
+				SeedDeferredInbox (directory, folder, 3, null);
+				using var db = new SqliteConnection (new SqliteConnectionStringBuilder { DataSource = Path.Combine (directory, "account.db"), Pooling = false }.ToString ());
+				using var command = db.CreateCommand ();
+
+				db.Open ();
+				command.CommandText = @"UPDATE entries SET payload=json_set(payload,'$.Envelope',$env) WHERE kind=1 AND key=printf('%032x',1);
+					UPDATE entries SET payload=json_remove(payload,'$.Envelope') WHERE kind=1 AND key=printf('%032x',3)";
+				command.Parameters.AddWithValue ("$env", envelope.ToString ());
+				command.ExecuteNonQuery ();
+
+				using (var account = new OfflineImapAccount (directory, "test", true)) {
+					var cold = account.SearchIndex (folder, subject);
+
+					Assert.That (cold.Matches, Has.Count.EqualTo (1));
+					Assert.That (cold.UnknownCount, Is.EqualTo (1));
+				}
+
+				// A BODY-first scan would try to open the invalid reference for the unrelated envelope.
+				File.WriteAllText (Path.Combine (directory, "messages", 2.ToString ("x32") + ".ref"), "unreadable");
+				using var reopened = new OfflineImapAccount (directory, "test", true);
+				var mixed = SearchQuery.BodyContains ("needle").And (subject);
+				int examined = 0;
+				var warm = reopened.SearchIndex (folder, subject, (count, _, _) => examined = count);
+
+				Assert.That (examined, Is.EqualTo (3));
+				Assert.That (warm.Matches, Has.Count.EqualTo (1));
+				Assert.That (warm.UnknownCount, Is.EqualTo (1));
+				Assert.That (reopened.SearchIndex (folder, mixed).UnknownCount, Is.EqualTo (2));
+				Assert.That (reopened.Search (folder, mixed).Unknown.Select (item => item.Uid), Is.EqualTo (new uint[] { 1, 3 }));
+				Assert.That (reopened.SearchIndex (folder, subject.Or (SearchQuery.SubjectContains ("ch"))).Matches, Has.Count.EqualTo (2));
+				Assert.That (reopened.SearchIndex (folder, SearchQuery.Not (subject)).UnknownCount, Is.EqualTo (1));
+
+				command.CommandText = "SELECT count(*) FROM search_trigrams";
+				Assert.That (command.ExecuteScalar (), Is.EqualTo (2));
+				command.CommandText = "DELETE FROM entries WHERE kind=1 AND key=printf('%032x',1)";
+				command.ExecuteNonQuery ();
+				command.CommandText = "SELECT count(*) FROM search_trigrams";
+				Assert.That (command.ExecuteScalar (), Is.EqualTo (1));
+				Assert.That (reopened.SearchIndex (folder, subject).Matches, Is.Empty);
+			} finally {
+				Directory.Delete (directory, true);
+			}
+		}
+
+		[Test]
 		public void TestSearchBackfillDoesNotRestoreReplacedRows ()
 		{
 			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));

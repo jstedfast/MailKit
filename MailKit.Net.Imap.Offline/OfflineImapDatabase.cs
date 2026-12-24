@@ -55,6 +55,7 @@ namespace MailKit.Net.Imap.Offline {
 		Dictionary<Guid, (string Key, OfflineImapOperation Value)>? journal;
 		Dictionary<(EntryKind Kind, string Key), string>? rows;
 		readonly SqliteConnection connection;
+		readonly bool hasSearchTrigrams;
 
 		public bool DeferMessageLoad { get; }
 
@@ -100,21 +101,32 @@ namespace MailKit.Net.Imap.Offline {
 					}
 
 					command.CommandText = @"SELECT count(*) FROM sqlite_master WHERE
-						(type='table' AND name IN ('entries','page_members','summary_keys','summary_counts','summary_policies')) OR
+						(type='table' AND name IN ('entries','page_members','summary_keys','summary_counts','summary_policies','search_values')) OR
 						(type='index' AND name='folder_names') OR
 						(type='trigger' AND name IN ('page_insert','page_delete','page_update','summary_add','summary_remove',
-							'summary_insert','summary_update','summary_delete'))";
-					if ((long) command.ExecuteScalar ()! != 14)
+							'summary_insert','summary_update','summary_delete','search_insert','search_update','search_delete'))";
+					if ((long) command.ExecuteScalar ()! != 18)
 						throw new InvalidDataException ("The offline cache schema is incomplete. Preserve this directory for recovery.");
+
+					command.CommandText = @"SELECT count(*) FROM sqlite_master WHERE (type='table' AND name='search_trigrams')
+						OR (type='trigger' AND name IN ('trigram_insert','trigram_delete'))";
+					var artifacts = (long) command.ExecuteScalar ()!;
+
+					if (artifacts != 0 && artifacts != 3)
+						throw new InvalidDataException ("The offline trigram index is incomplete. Preserve this directory for recovery.");
+
+					hasSearchTrigrams = artifacts == 3;
+				} else {
+					// .NET Framework uses the system SQLite, which may lack FTS5 or contentless-delete support.
+					command.CommandText = "SELECT 1 FROM pragma_module_list WHERE name='fts5'";
+					hasSearchTrigrams = SQLitePCL.raw.sqlite3_libversion_number () >= 3043000 && command.ExecuteScalar () != null;
 				}
 
 				command.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;";
 				command.ExecuteNonQuery ();
 
-				if (existing) {
-					EnsureSearchIndex (command);
+				if (existing)
 					return;
-				}
 
 				using var transaction = connection.BeginTransaction ();
 				command.Transaction = transaction;
@@ -730,9 +742,10 @@ namespace MailKit.Net.Imap.Offline {
 		/// <remarks>
 		/// Projected rows are valid only until the enumerator advances. Missing projections
 		/// are filled in independent transactions; cancellation retains committed batches.
+		/// A known envelope can rule out a row, but the caller must still count it for progress.
 		/// </remarks>
 		internal IEnumerable<SearchRow> ReadSearchRows (Guid folderKey, Dictionary<Guid, OfflineImapMessage> edits,
-			HashSet<Guid> hidden, bool projected, CancellationToken cancellationToken, bool filenames)
+			HashSet<Guid> hidden, bool projected, CancellationToken cancellationToken, bool filenames, SearchQuery? query)
 		{
 			// A separate WAL reader keeps one snapshot across batches without
 			// monopolizing the account connection while searching MIME content.
@@ -745,16 +758,28 @@ namespace MailKit.Net.Imap.Offline {
 			using var transaction = db.BeginTransaction (deferred: true);
 			using var command = db.CreateCommand ();
 
+			var filter = hasSearchTrigrams && query != null ? EnvelopeFilter (query) : null;
 			var fields = filenames ? "s.filenames" : "s.envelope,s.subject,s.author,s.recipient,s.cc,s.bcc,s.sent";
+			const string join = " FROM page_members p LEFT JOIN search_values s ON s.key=p.key AND s.folder=p.folder AND s.uid=p.uid";
+			const string payload = "(SELECT payload FROM entries WHERE kind=1 AND key=p.key)";
+			const string excluded = "s.envelope IS 1 AND s.id NOT IN (SELECT rowid FROM search_trigrams WHERE search_trigrams MATCH $match)";
 
 			command.Transaction = transaction;
-			command.CommandText = projected ? @"SELECT p.uid,p.key,
-				CASE WHEN s.key IS NULL THEN (SELECT payload FROM entries WHERE kind=1 AND key=p.key) END,
-				s.flags,s.known," + fields + @"
-				FROM page_members p LEFT JOIN search_values s ON s.folder=p.folder AND s.uid=p.uid AND s.key=p.key
-				WHERE p.folder=$folder ORDER BY p.uid,p.key" :
-				"SELECT uid,key,(SELECT payload FROM entries WHERE kind=1 AND entries.key=page_members.key)" + Members + " ORDER BY uid,key";
+
+			if (projected) {
+				command.CommandText = "SELECT p.uid,p.key,CASE WHEN s.key IS NULL THEN " + payload + " END,s.flags,s.known," +
+					fields + (filter == null ? string.Empty : "," + excluded) + join;
+			} else if (filter != null) {
+				command.CommandText = "SELECT p.uid,p.key,CASE WHEN " + excluded + " THEN NULL ELSE " + payload + " END,s.key" + join;
+			} else {
+				command.CommandText = "SELECT p.uid,p.key," + payload + " FROM page_members p";
+			}
+
+			command.CommandText += " WHERE p.folder=$folder ORDER BY p.uid,p.key";
 			command.Parameters.AddWithValue ("$folder", folderKey.ToString ("D"));
+
+			if (filter != null)
+				command.Parameters.AddWithValue ("$match", filter);
 
 			using var reader = command.ExecuteReader ();
 			using var writer = new SqliteConnection (connection.ConnectionString);
@@ -770,21 +795,23 @@ namespace MailKit.Net.Imap.Offline {
 
 				if (edits.TryGetValue (id, out var edit)) {
 					yield return new SearchRow (edit.Clone ());
+				} else if (filter != null && (projected ? reader.GetBoolean (12) : reader.IsDBNull (2))) {
+					yield return new SearchRow (id);
 				} else if (projected && !reader.IsDBNull (3)) {
 					yield return new SearchRow (reader, id, reader.GetInt64 (0));
 				} else {
-					var payload = reader.GetString (2);
-					var row = new SearchRow (Read (payload, OfflineImapJsonContext.Default.OfflineImapMessage));
+					var json = reader.GetString (2);
+					var row = new SearchRow (Read (json, OfflineImapJsonContext.Default.OfflineImapMessage));
 
 					yield return row;
 
-					if (!projected)
+					if (!projected && (filter == null || !reader.IsDBNull (3)))
 						continue;
 
 					if (writer.State != System.Data.ConnectionState.Open)
 						writer.Open ();
 
-					missing.Add ((payload, row));
+					missing.Add ((json, row));
 
 					if (missing.Count == 1024)
 						BackfillSearchValues (writer, missing, cancellationToken);
