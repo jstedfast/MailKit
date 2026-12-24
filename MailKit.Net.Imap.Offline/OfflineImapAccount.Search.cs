@@ -313,6 +313,95 @@ namespace MailKit.Net.Imap.Offline {
 		}
 
 		/// <summary>
+		/// Find the server UIDs that definitely match or definitely do not match a cached search.
+		/// </summary>
+		/// <remarks>
+		/// No network connection is used. Intersect these sets with a live UID inventory of the same
+		/// mailbox generation. UIDs in neither set are undecided or not cached; only those require
+		/// a server search. Local-only memberships have no server UID and are omitted.
+		/// Completed batches of unprotected content indexing survive cancellation.
+		/// </remarks>
+		/// <param name="folderKey">The persistent local mailbox key.</param>
+		/// <param name="uidValidity">The expected nonzero UIDVALIDITY of the mailbox.</param>
+		/// <param name="query">The expression to evaluate against locally available data.</param>
+		/// <param name="cancellationToken">Cancels the scan without returning partial sets.</param>
+		/// <returns>Disjoint sets of matching and nonmatching UIDs in ascending order.</returns>
+		/// <exception cref="ArgumentException">
+		/// The folder key is empty.
+		/// </exception>
+		/// <exception cref="ArgumentOutOfRangeException">
+		/// The UIDVALIDITY is zero.
+		/// </exception>
+		/// <exception cref="ArgumentNullException">
+		/// The query is null.
+		/// </exception>
+		/// <exception cref="KeyNotFoundException">
+		/// The mailbox is unknown.
+		/// </exception>
+		/// <exception cref="InvalidOperationException">
+		/// The mailbox generation does not match.
+		/// </exception>
+		/// <exception cref="ObjectDisposedException">
+		/// The account has been disposed.
+		/// </exception>
+		/// <exception cref="OperationCanceledException">
+		/// The scan was canceled.
+		/// </exception>
+		/// <exception cref="InvalidDataException">
+		/// A cached content reference is invalid.
+		/// </exception>
+		/// <exception cref="FormatException">
+		/// A cached message could not be parsed.
+		/// </exception>
+		/// <exception cref="UnauthorizedAccessException">
+		/// Access to the account cache was denied.
+		/// </exception>
+		/// <exception cref="IOException">
+		/// An I/O error occurred while reading or updating the cache.
+		/// </exception>
+		/// <exception cref="Microsoft.Data.Sqlite.SqliteException">
+		/// The cache could not be read or indexed.
+		/// </exception>
+		public (UniqueIdSet Matches, UniqueIdSet NonMatches) SearchCachedUids (Guid folderKey, uint uidValidity, SearchQuery query,
+			CancellationToken cancellationToken = default)
+		{
+			RequiredKey (folderKey);
+
+			if (uidValidity == 0)
+				throw new ArgumentOutOfRangeException (nameof (uidValidity));
+			if (query == null)
+				throw new ArgumentNullException (nameof (query));
+
+			var matches = new UniqueIdSet (uidValidity, SortOrder.Ascending);
+			var nonMatches = new UniqueIdSet (uidValidity, SortOrder.Ascending);
+			var local = NormalizeEnvelopeTerms (query);
+			using var contentIndex = OpenContentIndex (GetSearchContent (query), cancellationToken);
+
+			foreach (var row in GetSearchRows (folderKey, CanUseSearchValues (query), cancellationToken, query: local, uidValidity: uidValidity)) {
+				cancellationToken.ThrowIfCancellationRequested ();
+
+				if (row.Uid == 0)
+					continue;
+
+				var uid = new UniqueId (uidValidity, row.Uid);
+
+				if (row.Excluded) {
+					nonMatches.Add (uid);
+					continue;
+				}
+
+				using var evaluation = new CachedSearch (this, row, contentIndex, cancellationToken);
+
+				if (evaluation.Match (local) is bool match)
+					(match ? matches : nonMatches).Add (uid);
+			}
+
+			contentIndex?.Flush ();
+
+			return (matches, nonMatches);
+		}
+
+		/// <summary>
 		/// Enumerate decoded attachment filenames in a cached mailbox without fetching message content.
 		/// </summary>
 		/// <remarks>
@@ -347,7 +436,8 @@ namespace MailKit.Net.Imap.Offline {
 			}
 		}
 
-		IEnumerable<SearchRow> GetSearchRows (Guid folderKey, bool projected, CancellationToken cancellationToken, bool filenames = false, SearchQuery? query = null)
+		IEnumerable<SearchRow> GetSearchRows (Guid folderKey, bool projected, CancellationToken cancellationToken, bool filenames = false,
+			SearchQuery? query = null, uint? uidValidity = null)
 		{
 			IEnumerator<SearchRow>? rows = null;
 
@@ -358,6 +448,9 @@ namespace MailKit.Net.Imap.Offline {
 					ThrowIfDisposed ();
 
 					cancellationToken.ThrowIfCancellationRequested ();
+
+					if (uidValidity.HasValue && GetQueryFolder (folderKey).UidValidity != uidValidity)
+						throw new FolderIdentityException ();
 
 					if (ReplayStore is OfflineImapDatabase store) {
 						if (hiddenFolders.Contains (folderKey) || (journalView?.Folders.Find (f => f.Key == folderKey) ?? store.FindFolder (folderKey)) == null)

@@ -375,9 +375,10 @@ namespace MailKit.Net.Imap.Offline {
 			/// <summary>
 			/// Counts a definite nonmatch in mailbox order without borrowing a payload or projected fields.
 			/// </summary>
-			internal SearchRow (Guid key)
+			internal SearchRow (Guid key, long uid)
 			{
 				Key = key;
+				Uid = uid > uint.MaxValue ? 0 : (uint) uid;
 				Excluded = true;
 			}
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* `OfflineImapAccount.SearchCachedUids` returns definite matches and
+  nonmatches for one mailbox generation. Applications can limit server
+  searches to live UIDs outside both sets.
+
 * Offline IMAP searches use SQLite FTS5 trigrams, when available, to skip
   messages whose cached subject, addresses or MIME content rule out a match.
   BODY and TEXT searches index unprotected originals and text sections as

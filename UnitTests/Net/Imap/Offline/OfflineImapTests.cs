@@ -2636,6 +2636,14 @@ namespace UnitTests.Net.Imap.Offline {
 				Assert.That (reopened.SearchIndex (folder, subject.Or (SearchQuery.SubjectContains ("ch"))).Matches, Has.Count.EqualTo (2));
 				Assert.That (reopened.SearchIndex (folder, SearchQuery.Not (subject)).UnknownCount, Is.EqualTo (1));
 
+				var decisions = reopened.SearchCachedUids (folder, 10, subject);
+
+				Assert.That (decisions.Matches, Is.EqualTo (new[] { new UniqueId (10, 1) }));
+				Assert.That (decisions.NonMatches, Is.EqualTo (new[] { new UniqueId (10, 2) }));
+				Assert.That (reopened.SearchCachedUids (folder, 10, mixed).NonMatches, Is.EqualTo (decisions.NonMatches));
+				Assert.Catch<InvalidOperationException> (() => reopened.SearchCachedUids (folder, 11, subject));
+				Assert.Throws<OperationCanceledException> (() => reopened.SearchCachedUids (folder, 10, subject, new CancellationToken (true)));
+
 				command.CommandText = "SELECT count(*) FROM search_trigrams";
 				Assert.That (command.ExecuteScalar (), Is.EqualTo (2));
 				command.CommandText = "DELETE FROM entries WHERE kind=1 AND key=printf('%032x',1)";

@@ -797,7 +797,7 @@ namespace MailKit.Net.Imap.Offline {
 				if (edits.TryGetValue (id, out var edit)) {
 					yield return new SearchRow (edit.Clone ());
 				} else if (filter != null && (projected ? reader.GetBoolean (12) : reader.IsDBNull (2))) {
-					yield return new SearchRow (id);
+					yield return new SearchRow (id, reader.GetInt64 (0));
 				} else if (projected && !reader.IsDBNull (3)) {
 					yield return new SearchRow (reader, id, reader.GetInt64 (0));
 				} else {
