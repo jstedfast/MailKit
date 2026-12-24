@@ -34,6 +34,7 @@ using System.Collections.Generic;
 using MimeKit;
 
 using MailKit.Search;
+using ContentIndex = MailKit.Net.Imap.Offline.OfflineImapDatabase.ContentIndex;
 using SearchRow = MailKit.Net.Imap.Offline.OfflineImapDatabase.SearchRow;
 
 namespace MailKit.Net.Imap.Offline {
@@ -119,6 +120,15 @@ namespace MailKit.Net.Imap.Offline {
 				return SearchContent.Original;
 
 			return query.Term is SearchTerm.BodyContains or SearchTerm.MessageContains ? SearchContent.Original | SearchContent.Parts : SearchContent.None;
+		}
+
+		ContentIndex? OpenContentIndex (SearchContent uses, CancellationToken cancellationToken)
+		{
+			// Never copy text from a caller-protected cache into an unprotected search index.
+			if ((uses & SearchContent.Parts) == 0 || protector != null || database is not OfflineImapDatabase store)
+				return null;
+
+			return store.OpenContentIndex (cancellationToken);
 		}
 
 		static bool CanUseSearchValues (SearchQuery query)
@@ -221,6 +231,8 @@ namespace MailKit.Net.Imap.Offline {
 		/// <remarks>
 		/// The callback runs synchronously on the scanning thread. Its arguments are the cumulative
 		/// examined count, new matching keys since the last callback, and cumulative undecided count.
+		/// Searches may index text from unprotected cached originals and MIME sections in SQLite.
+		/// Cancellation retains completed batches but does not publish a partial result.
 		/// </remarks>
 		/// <param name="folderKey">The cached mailbox key.</param>
 		/// <param name="query">The search expression.</param>
@@ -262,6 +274,7 @@ namespace MailKit.Net.Imap.Offline {
 			var content = Interlocked.Read (ref contentRevision);
 			var uses = GetSearchContent (query);
 			var local = NormalizeEnvelopeTerms (query);
+			using var contentIndex = OpenContentIndex (uses, cancellationToken);
 			var matches = new List<Guid> ();
 			var unknown = new List<(Guid, uint)> ();
 			int examined = 0, published = 0, last = 0;
@@ -271,7 +284,7 @@ namespace MailKit.Net.Imap.Offline {
 				cancellationToken.ThrowIfCancellationRequested ();
 
 				if (!row.Excluded) {
-					using var evaluation = new CachedSearch (this, row, cancellationToken);
+					using var evaluation = new CachedSearch (this, row, contentIndex, cancellationToken);
 
 					if ((uses & SearchContent.Parts) != 0 && row.Item.PartCacheKey != Guid.Empty)
 						(shared ??= new HashSet<Guid> ()).Add (row.Item.PartCacheKey);
@@ -290,6 +303,8 @@ namespace MailKit.Net.Imap.Offline {
 					last = examined;
 				}
 			}
+
+			contentIndex?.Flush ();
 
 			if (last != examined)
 				progress?.Invoke (examined, matches.GetRange (published, matches.Count - published), unknown.Count);
@@ -376,6 +391,7 @@ namespace MailKit.Net.Imap.Offline {
 		/// <remarks>
 		/// The evaluator does not download content. A match in a cached text section is sufficient
 		/// for BODY or TEXT; unavailable content can leave a non-match undecided.
+		/// SQLite indexes unprotected cached text as it is searched, retaining completed batches on cancellation.
 		/// </remarks>
 		/// <param name="folderKey">The local mailbox key.</param>
 		/// <param name="query">The search expression to evaluate.</param>
@@ -413,6 +429,7 @@ namespace MailKit.Net.Imap.Offline {
 			var matches = new List<OfflineImapMessage> ();
 			var unknown = new List<OfflineImapMessage> ();
 			var local = NormalizeEnvelopeTerms (query);
+			using var contentIndex = OpenContentIndex (GetSearchContent (query), cancellationToken);
 
 			foreach (var row in GetSearchRows (folderKey, false, cancellationToken, query: local)) {
 				cancellationToken.ThrowIfCancellationRequested ();
@@ -420,13 +437,15 @@ namespace MailKit.Net.Imap.Offline {
 				if (row.Excluded)
 					continue;
 
-				using var evaluation = new CachedSearch (this, row, cancellationToken);
+				using var evaluation = new CachedSearch (this, row, contentIndex, cancellationToken);
 
 				switch (evaluation.Match (local)) {
 				case true: matches.Add (row.Item); break;
 				case null: unknown.Add (row.Item); break;
 				}
 			}
+
+			contentIndex?.Flush ();
 
 			return new OfflineImapSearchResult (matches, unknown);
 		}
@@ -865,14 +884,20 @@ namespace MailKit.Net.Imap.Offline {
 		{
 			readonly CancellationToken cancellationToken;
 			readonly OfflineImapAccount account;
+			readonly ContentIndex? index;
 			readonly SearchRow row;
 			MimeMessage? message;
+			string[]? bodyText;
 			bool loaded;
 
-			public CachedSearch (OfflineImapAccount account, SearchRow row, CancellationToken cancellationToken)
+			/// <summary>
+			/// Evaluates one membership, borrowing the scan's optional content index.
+			/// </summary>
+			public CachedSearch (OfflineImapAccount account, SearchRow row, ContentIndex? index, CancellationToken cancellationToken)
 			{
 				this.cancellationToken = cancellationToken;
 				this.account = account;
+				this.index = index;
 				this.row = row;
 			}
 
@@ -880,23 +905,54 @@ namespace MailKit.Net.Imap.Offline {
 				get { return row.Item; }
 			}
 
-			MimeMessage? GetMessage ()
+			IEnumerable<string> BodyText (MimeMessage raw)
 			{
-				if (!loaded) {
-					loaded = true;
+				foreach (var part in raw.BodyParts) {
+					cancellationToken.ThrowIfCancellationRequested ();
 
-					if (!File.Exists (account.ContentPath (row.Key)))
+					if (part is TextPart text && !text.IsAttachment)
+						yield return text.Text;
+				}
+			}
+
+			MimeMessage? GetMessage (out bool excluded, TextSearchQuery? term = null)
+			{
+				excluded = false;
+
+				if (loaded)
+					return message;
+
+				var path = account.ContentPath (row.Key);
+
+				if (!File.Exists (path))
+					return null;
+
+				try {
+					account.ThrowIfDisposed ();
+					var blob = account.BlobPath (path);
+					var candidate = term != null && index != null ? index.MayMatch (blob, false, term) : true;
+
+					if (candidate == false) {
+						// This excludes only the current term. Another branch can still need the original.
+						excluded = true;
 						return null;
-
-					try {
-						using var stream = account.OpenContent (row.Key);
-						message = MimeMessage.Load (stream, cancellationToken);
-					} catch (FileNotFoundException) {
-						// A summary can exist before its body has been downloaded.
 					}
 
+					using var stream = account.OpenBlob (blob);
+
+					message = MimeMessage.Load (stream, cancellationToken);
+
+					if (!candidate.HasValue) {
+						var headers = message.Body == null ? message.Headers : message.Headers.Concat (message.Body.Headers);
+
+						bodyText = BodyText (message).ToArray ();
+						index!.Add (blob, string.Join ("\n", headers.Select (header => header.Value)), string.Join ("\n", bodyText));
+					}
+				} catch (FileNotFoundException) {
+					// A summary can exist before its body has been downloaded.
 				}
 
+				loaded = true;
 				return message;
 			}
 
@@ -957,7 +1013,7 @@ namespace MailKit.Net.Imap.Offline {
 				}
 			}
 
-			bool? MatchCachedBody (BodyPart part, string text)
+			bool? MatchCachedBody (BodyPart part, TextSearchQuery term)
 			{
 				cancellationToken.ThrowIfCancellationRequested ();
 
@@ -965,7 +1021,7 @@ namespace MailKit.Net.Imap.Offline {
 					bool? match = false;
 
 					foreach (var child in multipart.BodyParts) {
-						match |= MatchCachedBody (child, text);
+						match |= MatchCachedBody (child, term);
 						if (match == true)
 							break;
 					}
@@ -985,10 +1041,26 @@ namespace MailKit.Net.Imap.Offline {
 					return null;
 
 				try {
-					using var stream = account.OpenCachedStream (path);
+					account.ThrowIfDisposed ();
+
+					var blob = account.BlobPath (path);
+					var candidate = index != null ? index.MayMatch (blob, true, term) : true;
+
+					if (candidate == false)
+						return false;
+
+					using var stream = account.OpenBlob (blob);
 					using var entity = MimeEntity.Load (stream, cancellationToken);
 
-					return entity is TextPart leaf && !leaf.IsAttachment ? Contains (leaf.Text, text) : (bool?) null;
+					if (entity is not TextPart leaf || leaf.IsAttachment)
+						return null;
+
+					var text = leaf.Text;
+
+					if (!candidate.HasValue)
+						index!.Add (blob, null, text);
+
+					return Contains (text, term.Text);
 				} catch (FileNotFoundException) {
 					// The section may have been evicted since the reference was checked.
 					return null;
@@ -998,13 +1070,16 @@ namespace MailKit.Net.Imap.Offline {
 			bool? MatchContent (TextSearchQuery term)
 			{
 				bool headers = term.Term == SearchTerm.MessageContains;
-				var raw = GetMessage ();
+				var raw = GetMessage (out var excluded, term);
+
+				if (excluded)
+					return false;
 
 				if (raw != null) {
 					if (headers && HeadersContain (raw, null, term.Text))
 						return true;
 
-					return raw.BodyParts.OfType<TextPart> ().Any (part => !part.IsAttachment && Contains (part.Text, term.Text));
+					return (bodyText ?? BodyText (raw)).Any (text => Contains (text, term.Text));
 				}
 
 				if (headers && Item.HeaderValues?.Values.Any (values => values.Any (value => Contains (value, term.Text))) == true)
@@ -1013,7 +1088,7 @@ namespace MailKit.Net.Imap.Offline {
 				if (Item.BodyStructure == null || !BodyPart.TryParse (Item.BodyStructure, out var root) || root == null)
 					return null;
 
-				var match = MatchCachedBody (root, term.Text);
+				var match = MatchCachedBody (root, term);
 
 				// A collection of MIME sections never proves all message headers are cached.
 				return headers && match != true ? null : match;
@@ -1065,7 +1140,7 @@ namespace MailKit.Net.Imap.Offline {
 					if (MatchIdentifier (header.Field, header.Value) is bool match)
 						return match;
 
-					var raw = GetMessage ();
+					var raw = GetMessage (out _);
 
 					return raw == null ? (bool?) null : HeadersContain (raw, header.Field, header.Value);
 				}

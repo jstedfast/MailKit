@@ -1041,7 +1041,7 @@ namespace MailKit.Net.Imap.Offline {
 		/// </summary>
 		/// <remarks>
 		/// The remaining content may exceed the requested budget if journal entries still need it
-		/// for replay.
+		/// for replay. Evicting a blob also removes its search terms, including those shared by copies.
 		/// </remarks>
 		/// <param name="byteBudget">The target maximum number of bytes of cached message content.</param>
 		/// <returns>The number of bytes of cached content remaining after trimming.</returns>
@@ -1096,6 +1096,11 @@ namespace MailKit.Net.Imap.Offline {
 
 						file.Delete ();
 						total -= length;
+
+						if (database is OfflineImapDatabase store) {
+							lock (loadLock)
+								store.RemoveIndexedContent (file.Name);
+						}
 					}
 				}
 

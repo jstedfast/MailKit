@@ -108,14 +108,15 @@ namespace MailKit.Net.Imap.Offline {
 					if ((long) command.ExecuteScalar ()! != 18)
 						throw new InvalidDataException ("The offline cache schema is incomplete. Preserve this directory for recovery.");
 
-					command.CommandText = @"SELECT count(*) FROM sqlite_master WHERE (type='table' AND name='search_trigrams')
-						OR (type='trigger' AND name IN ('trigram_insert','trigram_delete'))";
+					command.CommandText = @"SELECT count(*) FROM sqlite_master WHERE
+						(type='table' AND name IN ('search_trigrams','search_content','content_trigrams')) OR
+						(type='trigger' AND name IN ('trigram_insert','trigram_delete','content_delete'))";
 					var artifacts = (long) command.ExecuteScalar ()!;
 
-					if (artifacts != 0 && artifacts != 3)
+					if (artifacts != 0 && artifacts != 6)
 						throw new InvalidDataException ("The offline trigram index is incomplete. Preserve this directory for recovery.");
 
-					hasSearchTrigrams = artifacts == 3;
+					hasSearchTrigrams = artifacts == 6;
 				} else {
 					// .NET Framework uses the system SQLite, which may lack FTS5 or contentless-delete support.
 					command.CommandText = "SELECT 1 FROM pragma_module_list WHERE name='fts5'";

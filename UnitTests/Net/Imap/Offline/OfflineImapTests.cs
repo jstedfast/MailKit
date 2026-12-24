@@ -25,6 +25,7 @@
 //
 
 using System.Text;
+using System.IO.Compression;
 
 using MailKit;
 using MailKit.Net.Imap;
@@ -2647,6 +2648,187 @@ namespace UnitTests.Net.Imap.Offline {
 			}
 		}
 
+		static string SeedCachedOriginal (string directory, int uid, string raw)
+		{
+			return SeedCachedOriginal (directory, uid, Encoding.UTF8.GetBytes (raw));
+		}
+
+		static string SeedCachedOriginal (string directory, int uid, byte[] bytes)
+		{
+			var digest = Convert.ToHexString (System.Security.Cryptography.SHA256.HashData (bytes)).ToLowerInvariant ();
+			var bodies = Path.Combine (directory, "messages");
+			var blob = Path.Combine (bodies, digest + ".blob");
+
+			File.WriteAllBytes (blob, bytes);
+			File.WriteAllText (Path.Combine (bodies, uid.ToString ("x32") + ".ref"), digest);
+
+			return blob;
+		}
+
+		[Test]
+		public void TestCachedBodyTrigramsFollowSharedContent ()
+		{
+			const string raw = "Subject: header-only\r\nContent-Type: multipart/mixed; boundary=outer\r\n\r\n" +
+				"--outer\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\naW52b2ljZQ==\r\n" +
+				"--outer\r\nContent-Type: text/plain\r\nContent-Disposition: attachment\r\n\r\nprivate\r\n--outer--\r\n";
+			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
+			var folder = Guid.NewGuid ();
+			var body = SearchQuery.BodyContains ("VoIcE");
+			var header = SearchQuery.BodyContains ("header-only");
+
+			try {
+				SeedDeferredInbox (directory, folder, 2, null);
+				var blob = SeedCachedOriginal (directory, 1, raw);
+				SeedCachedOriginal (directory, 2, raw);
+
+				using (var account = new OfflineImapAccount (directory, "test", true))
+					Assert.That (account.SearchIndex (folder, body).Matches, Has.Count.EqualTo (2));
+
+				using var reopened = new OfflineImapAccount (directory, "test", true);
+				using var db = new SqliteConnection (new SqliteConnectionStringBuilder { DataSource = Path.Combine (directory, "account.db"), Pooling = false }.ToString ());
+				using var command = db.CreateCommand ();
+
+				db.Open ();
+				command.CommandText = "SELECT count(*) FROM content_trigrams";
+				Assert.That (command.ExecuteScalar (), Is.EqualTo (1));
+
+				using (File.Open (blob, FileMode.Open, FileAccess.Read, FileShare.None)) {
+					Assert.That (reopened.Search (folder, SearchQuery.Not (header)).Matches, Has.Count.EqualTo (2));
+					Assert.That (reopened.SearchIndex (folder, SearchQuery.BodyContains ("private")).Matches, Is.Empty);
+				}
+
+				Assert.That (reopened.Search (folder, header.Or (body)).Matches, Has.Count.EqualTo (2));
+				Assert.That (reopened.SearchIndex (folder, SearchQuery.MessageContains ("HEADER-ONLY")).Matches, Has.Count.EqualTo (2));
+				Assert.That (reopened.Search (folder, SearchQuery.BodyContains ("oi")).Matches, Has.Count.EqualTo (2));
+
+				File.Move (blob, blob + ".offline");
+				Assert.That (reopened.SearchIndex (folder, SearchQuery.Not (header)).UnknownCount, Is.EqualTo (2));
+				File.Move (blob + ".offline", blob);
+				Assert.That (reopened.TrimContent (0), Is.Zero);
+				Assert.That (command.ExecuteScalar (), Is.Zero);
+				Assert.That (reopened.SearchIndex (folder, body).UnknownCount, Is.EqualTo (2));
+			} finally {
+				Directory.Delete (directory, true);
+			}
+		}
+
+		[Test]
+		public void TestContentTrigramsVerifyIndividualParts ()
+		{
+			const string raw = "Content-Type: multipart/mixed; boundary=outer\r\n\r\n" +
+				"--outer\r\nContent-Type: text/plain; charset=utf-8\r\n\r\ncaf\u00e9\0first\r\n" +
+				"--outer\r\nContent-Type: text/plain\r\n\r\nsecond \"quoted\"\r\n--outer--\r\n";
+			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
+			var folder = Guid.NewGuid ();
+
+			try {
+				SeedDeferredInbox (directory, folder, 1, null);
+				SeedCachedOriginal (directory, 1, raw);
+
+				using var account = new OfflineImapAccount (directory, "test", true);
+
+				Assert.That (account.Search (folder, SearchQuery.BodyContains ("second")).Matches, Has.Count.EqualTo (1));
+				Assert.That (account.Search (folder, SearchQuery.BodyContains ("FIRST")).Matches, Has.Count.EqualTo (1));
+				Assert.That (account.Search (folder, SearchQuery.BodyContains ("\"quoted\"")).Matches, Has.Count.EqualTo (1));
+				Assert.That (account.Search (folder, SearchQuery.BodyContains ("CAF\u00c9")).Matches, Has.Count.EqualTo (1));
+				Assert.That (account.Search (folder, SearchQuery.BodyContains ("first\nsecond")).Matches, Is.Empty);
+			} finally {
+				Directory.Delete (directory, true);
+			}
+		}
+
+		sealed class TestContentProtector : IOfflineImapContentProtector
+		{
+			public void Protect (Stream input, Stream output)
+			{
+				using var stream = new GZipStream (output, CompressionMode.Compress, true);
+
+				input.CopyTo (stream);
+			}
+
+			public Stream OpenRead (Stream input)
+			{
+				return new GZipStream (input, CompressionMode.Decompress);
+			}
+		}
+
+		static IOfflineImapMetadataStore OpenSqliteStore (string path, string identity)
+		{
+			// The public content protector overload takes a store factory, not the built-in SQLite options.
+			var type = typeof (OfflineImapAccount).Assembly.GetType ("MailKit.Net.Imap.Offline.OfflineImapDatabase", true);
+
+			return (IOfflineImapMetadataStore) Activator.CreateInstance (type, path, identity, true);
+		}
+
+		[Test]
+		public void TestProtectedContentIsNotIndexed ()
+		{
+			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
+			var folder = Guid.NewGuid ();
+
+			try {
+				SeedDeferredInbox (directory, folder, 1, null);
+				var protector = new TestContentProtector ();
+				using var input = new MemoryStream (Encoding.ASCII.GetBytes ("Subject: private\r\n\r\nconfidential"));
+				using var bytes = new MemoryStream ();
+
+				protector.Protect (input, bytes);
+				SeedCachedOriginal (directory, 1, bytes.ToArray ());
+
+				using var account = new OfflineImapAccount (directory, "test", OpenSqliteStore, protector);
+				using var db = new SqliteConnection (new SqliteConnectionStringBuilder { DataSource = Path.Combine (directory, "account.db"), Pooling = false }.ToString ());
+				using var command = db.CreateCommand ();
+
+				Assert.That (account.SearchIndex (folder, SearchQuery.BodyContains ("confidential")).Matches, Has.Count.EqualTo (1));
+				Assert.That (account.Search (folder, SearchQuery.MessageContains ("private")).Matches, Has.Count.EqualTo (1));
+
+				db.Open ();
+				command.CommandText = "SELECT count(*) FROM content_trigrams";
+				Assert.That (command.ExecuteScalar (), Is.Zero);
+			} finally {
+				Directory.Delete (directory, true);
+			}
+		}
+
+		[Test]
+		public void TestContentIndexResumesAndDoesNotRestoreEvictedBlobs ()
+		{
+			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
+			var folder = Guid.NewGuid ();
+			var query = SearchQuery.BodyContains ("needle");
+
+			try {
+				SeedDeferredInbox (directory, folder, 101, null);
+				for (int i = 1; i <= 101; i++)
+					SeedCachedOriginal (directory, i, $"Subject: {i}\r\n\r\nneedle");
+
+				using var account = new OfflineImapAccount (directory, "test", true);
+				using var stop = new CancellationTokenSource ();
+				using var db = new SqliteConnection (new SqliteConnectionStringBuilder { DataSource = Path.Combine (directory, "account.db"), Pooling = false }.ToString ());
+				using var command = db.CreateCommand ();
+
+				db.Open ();
+				command.CommandText = "SELECT count(*) FROM content_trigrams";
+				Assert.Throws<OperationCanceledException> (() => account.SearchIndex (folder, query, (count, _, _) => {
+					if (count == 100)
+						stop.Cancel ();
+				}, stop.Token));
+				Assert.That (command.ExecuteScalar (), Is.InRange (1L, 99L));
+
+				var resumed = account.SearchIndex (folder, query, (count, _, _) => {
+					if (count == 100)
+						account.TrimContent (0);
+				});
+
+				Assert.That (resumed.Matches, Has.Count.EqualTo (100));
+				Assert.That (resumed.UnknownCount, Is.EqualTo (1));
+				Assert.That (command.ExecuteScalar (), Is.Zero);
+				Assert.That (account.SearchIndex (folder, SearchQuery.Not (query)).UnknownCount, Is.EqualTo (101));
+			} finally {
+				Directory.Delete (directory, true);
+			}
+		}
+
 		[Test]
 		public void TestSearchBackfillDoesNotRestoreReplacedRows ()
 		{
@@ -4220,8 +4402,13 @@ namespace UnitTests.Net.Imap.Offline {
 						Assert.That (await account.GetCachedBodyPartAsync (message.Key, choices[2].Part), Is.Null);
 						Assert.That (account.Search (folder, SearchQuery.BodyContains ("read")).Matches.Single ().Key, Is.EqualTo (message.Key));
 						Assert.That (account.Search (folder, SearchQuery.MessageContains ("READ")).Matches.Single ().Key, Is.EqualTo (message.Key));
-						Assert.That (account.Search (folder, SearchQuery.Not (SearchQuery.BodyContains ("absent"))).Unknown.Single ().Key, Is.EqualTo (message.Key));
-						Assert.That (account.Search (folder, SearchQuery.MessageContains ("absent")).Unknown.Single ().Key, Is.EqualTo (message.Key));
+
+						var blob = Directory.GetFiles (Path.Combine (directory, "messages"), "*.blob").Single ();
+
+						using (File.Open (blob, FileMode.Open, FileAccess.Read, FileShare.None)) {
+							Assert.That (account.Search (folder, SearchQuery.Not (SearchQuery.BodyContains ("absent"))).Unknown.Single ().Key, Is.EqualTo (message.Key));
+							Assert.That (account.Search (folder, SearchQuery.MessageContains ("absent")).Unknown.Single ().Key, Is.EqualTo (message.Key));
+						}
 					}
 
 					var commands = CreateCommands ();

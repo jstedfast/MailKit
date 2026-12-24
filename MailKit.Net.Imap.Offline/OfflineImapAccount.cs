@@ -1257,7 +1257,12 @@ namespace MailKit.Net.Imap.Offline {
 		{
 			ThrowIfDisposed ();
 
-			var file = new FileStream (BlobPath (path), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+			return OpenBlob (BlobPath (path));
+		}
+
+		Stream OpenBlob (string blob)
+		{
+			var file = new FileStream (blob, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
 
 			if (protector == null)
 				return file;

@@ -57,6 +57,7 @@ namespace UnitTests.Net.Imap.Offline {
 		[TestCase ("ALTER TABLE account RENAME TO saved", "ALTER TABLE saved RENAME TO account", typeof (InvalidDataException))]
 		[TestCase ("ALTER TABLE entries RENAME TO saved", "ALTER TABLE saved RENAME TO entries", typeof (InvalidDataException))]
 		[TestCase ("ALTER TABLE summary_policies RENAME TO saved", "ALTER TABLE saved RENAME TO summary_policies", typeof (InvalidDataException))]
+		[TestCase ("ALTER TABLE search_content RENAME TO saved", "ALTER TABLE saved RENAME TO search_content", typeof (InvalidDataException))]
 		public void TestRefuseIncompatibleCacheWithUnsentMessage (string change, string restore, Type error)
 		{
 			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
