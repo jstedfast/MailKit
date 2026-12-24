@@ -94,6 +94,7 @@ namespace MailKit.Net.Imap.Offline {
 		{
 			public readonly IMessageSummary Summary;
 			public readonly string[] Headers;
+			public (BodyPartText Body, byte[] Bytes)? CompletePreview;
 
 			public PageExtra (IMessageSummary summary, string[] headers)
 			{
@@ -161,19 +162,37 @@ namespace MailKit.Net.Imap.Offline {
 				request.ContinuePreviewFetch = stillVisible;
 
 				var uids = new UniqueIdSet (group, SortOrder.Ascending);
+				var complete = new Dictionary<uint, (BodyPartText Body, byte[] Bytes)> ();
+
+				if (group.Key.Preview && contentIndexer != null) {
+					request.CompletePreview = (uid, body, bytes) => {
+						if (complete.Count < WorkerFetchBatchSize && uids.Contains (uid))
+							complete[uid.Id] = (body, bytes);
+					};
+				}
 
 				foreach (var summary in await remote.FetchAsync (uids, request, cancellationToken).ConfigureAwait (false)) {
-					if (uids.Contains (summary.UniqueId))
-						extra[summary.UniqueId.Id] = new PageExtra (summary, names);
+					if (!uids.Contains (summary.UniqueId))
+						continue;
+
+					var item = new PageExtra (summary, names);
+
+					if (complete.TryGetValue (summary.UniqueId.Id, out var part))
+						item.CompletePreview = part;
+
+					extra[summary.UniqueId.Id] = item;
 				}
 			}
 
 			return extra;
 		}
 
-		static void MergeExtra (OfflineImapMessage message, PageExtra item)
+		void MergeExtra (OfflineImapMessage message, PageExtra item)
 		{
 			MergeSummary (message, item.Summary);
+
+			if (item.CompletePreview is { } part)
+				contentIndexer!.QueuePreview (message.Key, part.Body, part.Bytes);
 
 			if (item.Summary.Headers != null && (item.Summary.Fields & MessageSummaryItems.Headers) != 0) {
 				message.HeaderValues ??= new Dictionary<string, List<string>> ();
@@ -279,7 +298,7 @@ namespace MailKit.Net.Imap.Offline {
 			}
 		}
 
-		static List<OfflineImapMessageSummary> MergePage (OfflineImapFolder folder, IList<UniqueId> page, IList<IMessageSummary> summaries,
+		List<OfflineImapMessageSummary> MergePage (OfflineImapFolder folder, IList<UniqueId> page, IList<IMessageSummary> summaries,
 			Dictionary<uint, OfflineImapMessage> cached, List<OfflineImapMessage>? messages, Dictionary<uint, PageExtra>? extra = null,
 			Dictionary<int, uint>? byIndex = null)
 		{

@@ -39,6 +39,11 @@ using MailKit.Search;
 namespace MailKit.Net.Imap.Offline {
 	sealed partial class OfflineImapDatabase
 	{
+		/// <summary>
+		/// Gets whether this cache can index the text of immutable MIME blobs.
+		/// </summary>
+		internal bool SupportsContentIndex => hasSearchTrigrams;
+
 		static string? TrigramPhrase (string text)
 		{
 			if (text.Length < 3 || text.Any (c => c == '\0' || c > 127))
@@ -170,6 +175,26 @@ namespace MailKit.Net.Imap.Offline {
 				lookup.Parameters.Add ("$match", SqliteType.Text);
 				lookup.Parameters.Add ("$blob", SqliteType.Text);
 				lookup.Parameters.Add ("$section", SqliteType.Integer);
+			}
+
+			/// <summary>
+			/// Checks both this batch and previously committed interpretations of a cached blob.
+			/// </summary>
+			internal bool IsIndexed (string path, bool section)
+			{
+				if (pending.ContainsKey ((path, section)))
+					return true;
+
+				if (db.State != System.Data.ConnectionState.Open)
+					db.Open ();
+
+				using var command = db.CreateCommand ();
+
+				command.CommandText = "SELECT 1 FROM search_content WHERE blob=$blob AND section=$section";
+				command.Parameters.AddWithValue ("$blob", Path.GetFileName (path));
+				command.Parameters.AddWithValue ("$section", section);
+
+				return command.ExecuteScalar () != null;
 			}
 
 			/// <summary>

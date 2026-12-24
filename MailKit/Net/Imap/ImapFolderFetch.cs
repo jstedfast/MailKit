@@ -117,11 +117,13 @@ namespace MailKit.Net.Imap
 		{
 			public readonly List<IMessageSummary> Messages;
 			public readonly Func<bool>? ContinuePreviewFetch;
+			public readonly Action<UniqueId, BodyPartText, byte[]>? CompletePreview;
 
 			public FetchSummaryContext (int capacity, IFetchRequest request)
 			{
 				Messages = new List<IMessageSummary> (capacity);
 				ContinuePreviewFetch = (request as FetchRequest)?.ContinuePreviewFetch;
+				CompletePreview = (request as FetchRequest)?.CompletePreview;
 			}
 
 			// Returns the matching list position, or the bitwise complement of the insertion position.
@@ -950,6 +952,7 @@ namespace MailKit.Net.Imap
 			static readonly PlainTextPreviewer textPreviewer = new PlainTextPreviewer ();
 			static readonly HtmlTextPreviewer htmlPreviewer = new HtmlTextPreviewer ();
 
+			(UniqueId Uid, int Index, BodyPartText Body, byte[] Bytes)? pending;
 			readonly FetchSummaryContext ctx;
 			readonly ImapFolder folder;
 
@@ -961,6 +964,8 @@ namespace MailKit.Net.Imap
 
 			public override void Add (Section section, CancellationToken cancellationToken)
 			{
+				pending = null;
+
 				if (!ctx.TryGetValue (section.Index, out var message))
 					return;
 
@@ -978,16 +983,24 @@ namespace MailKit.Net.Imap
 					return;
 
 				var charset = body.ContentType.Charset ?? "utf-8";
-				ContentEncoding encoding;
-
-				if (string.IsNullOrEmpty (body.ContentTransferEncoding) || !MimeUtils.TryParse (body.ContentTransferEncoding, out encoding))
-					encoding = ContentEncoding.Unspecified;
+				bool knownEncoding = MimeUtils.TryParse (body.ContentTransferEncoding, out ContentEncoding encoding);
 
 				using (var memory = new MemoryStream ()) {
 					var content = new MimeContent (section.Stream, encoding);
 
 					content.DecodeTo (memory, cancellationToken);
 					memory.Position = 0;
+
+					// A partial fetch can cover an entire small part. Compare encoded octets, not decoded characters.
+					if (ctx.CompletePreview != null && knownEncoding && !body.IsAttachment && section.Offset == 0 &&
+						section.Length > 0 && section.Length == body.Octets && section.Length == section.Stream.Length &&
+						section.Length <= (previewer == textPreviewer ? PreviewTextLength : PreviewHtmlLength) &&
+						section.Name.Equals (string.IsNullOrEmpty (body.PartSpecifier) ? "TEXT" : body.PartSpecifier, StringComparison.OrdinalIgnoreCase)) {
+						pending = (message.UniqueId, section.Index, body, memory.ToArray ());
+
+						if (section.UniqueId.HasValue)
+							SetUniqueId (section.Index, section.UniqueId.Value, cancellationToken);
+					}
 
 					try {
 						message.PreviewText = previewer.GetPreviewText (memory, charset);
@@ -1006,7 +1019,10 @@ namespace MailKit.Net.Imap
 
 			public override void SetUniqueId (int index, UniqueId uid, CancellationToken cancellationToken)
 			{
-				// no-op
+				// UID may follow BODY in the same untagged FETCH response.
+				if (pending is { } part && part.Index == index && part.Uid == uid)
+					ctx.CompletePreview! (uid, part.Body, part.Bytes);
+				pending = null;
 			}
 		}
 

@@ -42,6 +42,19 @@ namespace MailKit {
 		internal Func<bool>? ContinuePreviewFetch { get; set; }
 
 		/// <summary>
+		/// Receives transfer-decoded bytes only for complete fallback preview sections with a verified UID.
+		/// </summary>
+		/// <remarks>
+		/// <para>When MailKit generates a preview locally, a bounded <c>BODY.PEEK</c> request may
+		/// return the entire text part. The offline cache can retain the byte array for
+		/// search without fetching the part again. The bytes exclude MIME headers and
+		/// have not yet been decoded using the part's character set.</para>
+		/// <para>Truncated sections and server-generated <c>PREVIEW</c> responses do not
+		/// invoke this callback.</para>
+		/// </remarks>
+		internal Action<UniqueId, BodyPartText, byte[]>? CompletePreview { get; set; }
+
+		/// <summary>
 		/// Initializes a new instance of the <see cref="FetchRequest"/> class.
 		/// </summary>
 		/// <remarks>

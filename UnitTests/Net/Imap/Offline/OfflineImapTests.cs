@@ -2401,6 +2401,9 @@ namespace UnitTests.Net.Imap.Offline {
 					if (native)
 						client.Capabilities.Add (ImapCapability.Preview);
 
+					using var indexer = new OfflineImapAccount.ContentIndexer ();
+
+					indexer.Attach (account);
 					var timer = System.Diagnostics.Stopwatch.StartNew ();
 					var page = await account.RefreshFirstPageAsync (client, folder, new[] { OrderBy.ReverseIndex }, 50);
 
@@ -2415,6 +2418,12 @@ namespace UnitTests.Net.Imap.Offline {
 					Assert.That (page[0].FetchedHeaders.Contains ("List-Unsubscribe"), Is.True);
 					Assert.That (page[0].Headers.Contains ("List-Unsubscribe"), Is.False);
 					Assert.That (page[0].FetchedHeaders.Contains ("List-Help"), Is.EqualTo (pass == 2));
+					if (pass == 0 && latency == 0) {
+						while (indexer.HasPendingWork)
+							indexer.ProcessBatch (account);
+
+						Assert.That (Directory.GetFiles (Path.Combine (directory, "messages"), "*.part"), Has.Length.EqualTo (native ? 0 : 50));
+					}
 				}
 			} finally {
 				Directory.Delete (directory, true);
@@ -2656,6 +2665,109 @@ namespace UnitTests.Net.Imap.Offline {
 			}
 		}
 
+		[Test]
+		public async Task TestPreviewIndexRequiresCompleteMatchingSectionAsync ()
+		{
+			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
+			var folder = Guid.NewGuid ();
+			var commands = CreateCommands ();
+			var ids = Enumerable.Range (1, 5).Select (i => new UniqueId (10, (uint) i)).ToArray ();
+			var plain = Convert.ToBase64String (Encoding.UTF8.GetBytes (new string ('a', 280) + " caf\u00e9 needle"));
+			var html = "<html><body>example &amp; needle</body></html>";
+			var query = SearchQuery.BodyContains ("needle");
+
+			Add (commands, "EXAMINE INBOX", SelectResponse (10, 5, 0));
+			Add (commands, "UID FETCH 1:5 (UID BODYSTRUCTURE)",
+				$"* 1 FETCH (UID 1 BODYSTRUCTURE (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"BASE64\" {plain.Length} 1))\r\n" +
+				"* 2 FETCH (UID 2 BODYSTRUCTURE (\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 600 1))\r\n" +
+				"* 3 FETCH (UID 3 BODYSTRUCTURE (\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 6 1))\r\n" +
+				"* 4 FETCH (UID 4 BODYSTRUCTURE (\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 6 1))\r\n" +
+				$"* 5 FETCH (UID 5 BODYSTRUCTURE ((\"TEXT\" \"HTML\" NIL NIL NIL \"7BIT\" {html.Length} 1) \"MIXED\"))\r\n");
+			Add (commands, "UID FETCH 1:4 (BODY.PEEK[TEXT]<0.512>)",
+				$"* 1 FETCH (BODY[TEXT]<0> {{{plain.Length}}}\r\n{plain} UID 1)\r\n" +
+				"* 2 FETCH (UID 2 BODY[TEXT]<0> {6}\r\nneedle)\r\n" +
+				"* 3 FETCH (UID 3 BODY[TEXT]<2> {6}\r\nneedle)\r\n" +
+				"* 4 FETCH (UID 4 BODY[2]<0> {6}\r\nneedle)\r\n");
+			Add (commands, "UID FETCH 5 (BODY.PEEK[1]<0.16384>)", $"* 5 FETCH (UID 5 BODY[1]<0> {{{html.Length}}}\r\n{html})\r\n");
+
+			try {
+				SeedDeferredInbox (directory, folder, 5, null);
+				using var indexer = new OfflineImapAccount.ContentIndexer ();
+				using (var account = new OfflineImapAccount (directory, "test", true, OfflineImapSummaryPolicy.Reader)) {
+					using var client = new ImapClient { TagPrefix = 'A' };
+
+					indexer.Attach (account);
+					await ConnectAsync (client, commands, false, false);
+					await account.RefreshCachedPageExtrasAsync (client, folder, ids);
+					Assert.That (account.SearchIndex (folder, query).Matches, Is.Empty);
+				}
+
+				using (var worker = new OfflineImapAccount (directory, "test", true)) {
+					indexer.Attach (worker);
+					while (indexer.HasPendingWork)
+						indexer.ProcessBatch (worker);
+				}
+
+				using var reopened = new OfflineImapAccount (directory, "test", true);
+				var rows = reopened.GetSummaries (folder, 0, 5, SortOrder.Ascending);
+				var decisions = reopened.SearchCachedUids (folder, 10, query);
+
+				Assert.That (decisions.Matches, Is.EqualTo (new[] { ids[0], ids[4] }));
+				Assert.That (decisions.NonMatches, Is.Empty);
+				Assert.That (reopened.SearchCachedUids (folder, 10, SearchQuery.Not (query)).NonMatches, Is.EqualTo (decisions.Matches));
+				Assert.That (await reopened.GetCachedBodyPartAsync (rows[0].Key, rows[0].TextBody), Is.Null);
+				using var text = await reopened.GetCachedSearchTextAsync (rows[0].Key, rows[0].TextBody);
+				using var rich = await reopened.GetCachedSearchTextAsync (rows[4].Key, rows[4].HtmlBody);
+
+				Assert.That (text.Text, Does.EndWith ("caf\u00e9 needle"));
+				Assert.That (rich.Text, Is.EqualTo (html));
+				Assert.That (reopened.TrimContent (0), Is.Zero);
+				Assert.That (reopened.SearchCachedUids (folder, 10, query).Matches, Is.Empty);
+			} finally {
+				Directory.Delete (directory, true);
+			}
+		}
+
+		[Test]
+		public void TestBackgroundContentIndexResumesAcrossCacheHandles ()
+		{
+			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
+			var folder = Guid.NewGuid ();
+
+			try {
+				SeedDeferredInbox (directory, folder, 70, null);
+				for (int i = 1; i <= 70; i++)
+					SeedCachedOriginal (directory, i, $"Subject: {i}\r\n\r\nbody {i % 69}");
+				SeedCachedOriginal (directory, 70, "Subject: 1\r\n\r\nbody 1");
+
+				using var indexer = new OfflineImapAccount.ContentIndexer ();
+				using (var account = new OfflineImapAccount (directory, "test", true)) {
+					indexer.Attach (account);
+					indexer.ProcessBatch (account);
+					Assert.That (indexer.HasPendingWork, Is.True);
+					Assert.Throws<OperationCanceledException> (() => indexer.ProcessBatch (account, new CancellationToken (true)));
+				}
+
+				using var reopened = new OfflineImapAccount (directory, "test", true);
+				using var db = new SqliteConnection (new SqliteConnectionStringBuilder { DataSource = Path.Combine (directory, "account.db"), Pooling = false }.ToString ());
+				using var command = db.CreateCommand ();
+
+				db.Open ();
+				command.CommandText = "SELECT count(*) FROM content_trigrams";
+				Assert.That (command.ExecuteScalar (), Is.InRange (1L, 64L));
+				indexer.Attach (reopened);
+				while (indexer.HasPendingWork)
+					indexer.ProcessBatch (reopened);
+
+				Assert.That (command.ExecuteScalar (), Is.EqualTo (69));
+				Assert.That (reopened.SearchIndex (folder, SearchQuery.BodyContains ("body 68")).Matches, Has.Count.EqualTo (1));
+				Assert.That (reopened.TrimContent (0), Is.Zero);
+				Assert.That (command.ExecuteScalar (), Is.Zero);
+			} finally {
+				Directory.Delete (directory, true);
+			}
+		}
+
 		static string SeedCachedOriginal (string directory, int uid, string raw)
 		{
 			return SeedCachedOriginal (directory, uid, Encoding.UTF8.GetBytes (raw));
@@ -2784,9 +2896,13 @@ namespace UnitTests.Net.Imap.Offline {
 				SeedCachedOriginal (directory, 1, bytes.ToArray ());
 
 				using var account = new OfflineImapAccount (directory, "test", OpenSqliteStore, protector);
+				using var indexer = new OfflineImapAccount.ContentIndexer ();
 				using var db = new SqliteConnection (new SqliteConnectionStringBuilder { DataSource = Path.Combine (directory, "account.db"), Pooling = false }.ToString ());
 				using var command = db.CreateCommand ();
 
+				indexer.Attach (account);
+				indexer.ProcessBatch (account);
+				Assert.That (indexer.HasPendingWork, Is.False);
 				Assert.That (account.SearchIndex (folder, SearchQuery.BodyContains ("confidential")).Matches, Has.Count.EqualTo (1));
 				Assert.That (account.Search (folder, SearchQuery.MessageContains ("private")).Matches, Has.Count.EqualTo (1));
 

@@ -1178,7 +1178,7 @@ namespace MailKit.Net.Imap.Offline {
 			return Path.Combine (bodies, key.ToString ("N") + "." + hash + ".part");
 		}
 
-		void CacheContent (string path, Stream stream)
+		void CacheContent (string path, Stream stream, bool preview = false)
 		{
 			var temporary = path + "." + Guid.NewGuid ().ToString ("N") + ".tmp";
 
@@ -1216,6 +1216,9 @@ namespace MailKit.Net.Imap.Offline {
 					File.Move (temporary, path);
 
 				RecordContentChange (path);
+
+				if (!preview)
+					contentIndexer?.QueueReference (path);
 			} finally {
 				File.Delete (temporary);
 			}

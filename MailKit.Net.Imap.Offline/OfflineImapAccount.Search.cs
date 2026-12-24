@@ -47,6 +47,27 @@ namespace MailKit.Net.Imap.Offline {
 		readonly Dictionary<Guid, long> folderSearchVersions = new ();
 		long globalSearchVersion;
 		long contentRevision;
+		ContentIndexer? contentIndexer;
+
+		static IEnumerable<string> BodyText (MimeMessage raw, CancellationToken cancellationToken)
+		{
+			foreach (var part in raw.BodyParts) {
+				cancellationToken.ThrowIfCancellationRequested ();
+
+				if (part is TextPart text && !text.IsAttachment)
+					yield return text.Text;
+			}
+		}
+
+		static string[] IndexOriginal (ContentIndex index, string blob, MimeMessage message, CancellationToken cancellationToken)
+		{
+			var headers = message.Body == null ? message.Headers : message.Headers.Concat (message.Body.Headers);
+			var text = BodyText (message, cancellationToken).ToArray ();
+
+			index.Add (blob, string.Join ("\n", headers.Select (header => header.Value)), string.Join ("\n", text));
+
+			return text;
+		}
 
 		long SearchVersion (Guid folder)
 		{
@@ -998,16 +1019,6 @@ namespace MailKit.Net.Imap.Offline {
 				get { return row.Item; }
 			}
 
-			IEnumerable<string> BodyText (MimeMessage raw)
-			{
-				foreach (var part in raw.BodyParts) {
-					cancellationToken.ThrowIfCancellationRequested ();
-
-					if (part is TextPart text && !text.IsAttachment)
-						yield return text.Text;
-				}
-			}
-
 			MimeMessage? GetMessage (out bool excluded, TextSearchQuery? term = null)
 			{
 				excluded = false;
@@ -1035,12 +1046,8 @@ namespace MailKit.Net.Imap.Offline {
 
 					message = MimeMessage.Load (stream, cancellationToken);
 
-					if (!candidate.HasValue) {
-						var headers = message.Body == null ? message.Headers : message.Headers.Concat (message.Body.Headers);
-
-						bodyText = BodyText (message).ToArray ();
-						index!.Add (blob, string.Join ("\n", headers.Select (header => header.Value)), string.Join ("\n", bodyText));
-					}
+					if (!candidate.HasValue)
+						bodyText = IndexOriginal (index!, blob, message, cancellationToken);
 				} catch (FileNotFoundException) {
 					// A summary can exist before its body has been downloaded.
 				}
@@ -1128,7 +1135,11 @@ namespace MailKit.Net.Imap.Offline {
 					return null;
 
 				var key = Item.PartCacheKey == Guid.Empty ? row.Key : Item.PartCacheKey;
-				var path = account.PartReferencePath (key, GetSection (body));
+				var section = GetSection (body);
+				var path = account.PartReferencePath (key, section);
+
+				if (!File.Exists (path))
+					path = account.PartReferencePath (key, "preview." + section);
 
 				if (!File.Exists (path))
 					return null;
@@ -1172,7 +1183,7 @@ namespace MailKit.Net.Imap.Offline {
 					if (headers && HeadersContain (raw, null, term.Text))
 						return true;
 
-					return (bodyText ?? BodyText (raw)).Any (text => Contains (text, term.Text));
+					return (bodyText ?? BodyText (raw, cancellationToken)).Any (text => Contains (text, term.Text));
 				}
 
 				if (headers && Item.HeaderValues?.Values.Any (values => values.Any (value => Contains (value, term.Text))) == true)

@@ -455,6 +455,66 @@ namespace MailKit.Net.Imap.Offline {
 			return await ReadCachedPartAsync (messageKey, section, cancellationToken).ConfigureAwait (false);
 		}
 
+		/// <summary>
+		/// Gets a complete text part for searching, without requesting missing content.
+		/// </summary>
+		/// <remarks>
+		/// Prefers the original message or a downloaded MIME section. A complete fallback preview
+		/// can supply the text and character set but not the original MIME headers or transfer encoding.
+		/// Use <see cref="GetCachedBodyPartAsync"/> when those headers are required.
+		/// </remarks>
+		/// <param name="messageKey">The local membership key.</param>
+		/// <param name="part">A text part from the cached body structure.</param>
+		/// <param name="cancellationToken">Cancels reading the cached entity.</param>
+		/// <returns>A caller-owned text part, or null when complete text is unavailable.</returns>
+		/// <exception cref="ArgumentNullException">
+		/// The part is null.
+		/// </exception>
+		/// <exception cref="ArgumentException">
+		/// The key is empty or the section is invalid.
+		/// </exception>
+		/// <exception cref="ObjectDisposedException">
+		/// The account is disposed.
+		/// </exception>
+		/// <exception cref="MessageNotFoundException">
+		/// The cached original does not contain this section.
+		/// </exception>
+		/// <exception cref="IOException">
+		/// A cache file could not be read.
+		/// </exception>
+		/// <exception cref="UnauthorizedAccessException">
+		/// Access to a cache file was denied.
+		/// </exception>
+		/// <exception cref="InvalidDataException">
+		/// A cached content reference is invalid.
+		/// </exception>
+		/// <exception cref="FormatException">
+		/// A cached entity could not be parsed.
+		/// </exception>
+		/// <exception cref="OperationCanceledException">
+		/// Cancellation was requested.
+		/// </exception>
+		public async Task<TextPart?> GetCachedSearchTextAsync (Guid messageKey, BodyPartText part, CancellationToken cancellationToken = default)
+		{
+			var entity = await GetCachedBodyPartAsync (messageKey, part, cancellationToken).ConfigureAwait (false);
+
+			if (entity == null) {
+				var path = PartPath (messageKey, "preview." + GetSection (part));
+
+				if (!File.Exists (path))
+					return null;
+
+				using var stream = OpenCachedStream (path);
+				entity = await MimeEntity.LoadAsync (stream, cancellationToken).ConfigureAwait (false);
+			}
+
+			if (entity is TextPart text)
+				return text;
+
+			entity.Dispose ();
+			return null;
+		}
+
 		async Task<MimeEntity> ReadCachedPartAsync (Guid messageKey, string section, CancellationToken cancellationToken)
 		{
 			if (File.Exists (ContentPath (messageKey))) {

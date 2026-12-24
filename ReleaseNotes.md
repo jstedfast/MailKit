@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* `OfflineImapAccount.ContentIndexer` lets applications index cached MIME
+  content in background batches and retain complete text sections received
+  while generating previews. `GetCachedSearchTextAsync` can read that text
+  without treating reconstructed headers as the original MIME headers.
+
 * `OfflineImapAccount.SearchCachedUids` returns definite matches and
   nonmatches for one mailbox generation. Applications can limit server
   searches to live UIDs outside both sets.
