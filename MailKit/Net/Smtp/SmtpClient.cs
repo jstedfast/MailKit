@@ -1033,6 +1033,9 @@ namespace MailKit.Net.Smtp {
 			if (!capabilities.Contains (SmtpCapability.Authentication))
 				throw new NotSupportedException ("The SMTP server does not support authentication.");
 
+			if (mechanism.IsAuthenticated)
+				mechanism.Reset ();
+
 			mechanism.ChannelBindingContext = Stream.Stream as IChannelBindingContext;
 			mechanism.Uri = new Uri ($"smtp://{uri.Host}");
 		}
@@ -1128,6 +1131,8 @@ namespace MailKit.Net.Smtp {
 				}
 
 				if (response.StatusCode == SmtpStatusCode.AuthenticationSuccessful) {
+					mechanism.CheckAuthentication (saslException);
+
 					if (mechanism.NegotiatedSecurityLayer)
 						Ehlo (EhloState.Auth, cancellationToken);
 					authenticated = true;
@@ -1288,6 +1293,8 @@ namespace MailKit.Net.Smtp {
 					}
 
 					if (response.StatusCode == SmtpStatusCode.AuthenticationSuccessful) {
+						sasl.CheckAuthentication (saslException);
+
 						if (sasl.NegotiatedSecurityLayer)
 							Ehlo (EhloState.Auth, cancellationToken);
 						authenticated = true;

@@ -781,6 +781,9 @@ namespace MailKit.Net.Pop3 {
 
 		SaslAuthContext GetSaslAuthContext (SaslMechanism mechanism, Uri saslUri)
 		{
+			if (mechanism.IsAuthenticated)
+				mechanism.Reset ();
+
 			mechanism.ChannelBindingContext = engine.Stream!.Stream as IChannelBindingContext;
 			mechanism.Uri = saslUri;
 
@@ -853,6 +856,7 @@ namespace MailKit.Net.Pop3 {
 					throw new AuthenticationException ();
 
 				pc.ThrowIfError ();
+				mechanism.CheckAuthentication ();
 
 				OnAuthenticated (ctx.AuthMessage!, cancellationToken);
 			} catch (Exception ex) {
@@ -1005,6 +1009,7 @@ namespace MailKit.Net.Pop3 {
 							continue;
 
 						pc.ThrowIfError ();
+						sasl.CheckAuthentication ();
 
 						OnAuthenticated (ctx.AuthMessage!, cancellationToken);
 						return;

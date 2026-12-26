@@ -1020,6 +1020,9 @@ namespace MailKit.Net.Imap {
 
 		void ConfigureSaslMechanism (SaslMechanism mechanism, Uri uri)
 		{
+			if (mechanism.IsAuthenticated)
+				mechanism.Reset ();
+
 			mechanism.ChannelBindingContext = engine.Stream!.Stream as IChannelBindingContext;
 			mechanism.Uri = uri;
 		}
@@ -1039,6 +1042,7 @@ namespace MailKit.Net.Imap {
 				throw new AuthenticationException ();
 			}
 
+			mechanism.CheckAuthentication ();
 			engine.State = ImapEngineState.Authenticated;
 
 			var id = GetSessionIdentifier (mechanism.Credentials.UserName);
@@ -1232,7 +1236,6 @@ namespace MailKit.Net.Imap {
 				NetworkCredential? cred;
 				ImapCommand? ic = null;
 				SaslMechanism? sasl;
-				string id;
 
 				foreach (var authmech in SaslMechanism.Rank (engine.AuthenticationMechanisms)) {
 					cred = credentials.GetCredential (uri, authmech);
@@ -1281,13 +1284,7 @@ namespace MailKit.Net.Imap {
 						continue;
 					}
 
-					engine.State = ImapEngineState.Authenticated;
-
-					id = GetSessionIdentifier (cred.UserName);
-					if (id != identifier) {
-						engine.FolderCache.Clear ();
-						identifier = id;
-					}
+					ProcessAuthenticateResponse (ic, sasl);
 
 					// Query the CAPABILITIES again if the server did not include an
 					// untagged CAPABILITIES response to the AUTHENTICATE command.
@@ -1319,7 +1316,7 @@ namespace MailKit.Net.Imap {
 
 				engine.State = ImapEngineState.Authenticated;
 
-				id = GetSessionIdentifier (cred.UserName);
+				var id = GetSessionIdentifier (cred.UserName);
 				if (id != identifier) {
 					engine.FolderCache.Clear ();
 					identifier = id;

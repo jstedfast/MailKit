@@ -2544,6 +2544,49 @@ namespace UnitTests.Net.Pop3 {
 			}
 		}
 
+		static List<Pop3ReplayCommand> CreateIncompleteSaslCommands ()
+		{
+			return new List<Pop3ReplayCommand> {
+				new Pop3ReplayCommand ("", "exchange.greeting.txt"),
+				new Pop3ReplayCommand ("CAPA\r\n", "exchange.capa.txt"),
+				new Pop3ReplayCommand ("AUTH SCRAM-SHA-256-PLUS\r\n", "exchange.auth.txt")
+			};
+		}
+
+		[TestCase (true)]
+		[TestCase (false)]
+		public void TestIncompleteSaslAuthentication (bool explicitMechanism)
+		{
+			using var client = new Pop3Client ();
+			client.Connect (new Pop3ReplayStream (CreateIncompleteSaslCommands (), false), "localhost", 110, SecureSocketOptions.None);
+			client.AuthenticationMechanisms.Add ("SCRAM-SHA-256-PLUS");
+			client.Authenticated += (sender, e) => Assert.Fail ("Unexpected Authenticated event.");
+
+			if (explicitMechanism)
+				Assert.Throws<AuthenticationException> (() => client.Authenticate (new SaslMechanismScramSha256Plus ("user", "pencil")));
+			else
+				Assert.Throws<AuthenticationException> (() => client.Authenticate ("user", "pencil"));
+
+			Assert.That (client.IsAuthenticated, Is.False);
+		}
+
+		[TestCase (true)]
+		[TestCase (false)]
+		public async Task TestIncompleteSaslAuthenticationAsync (bool explicitMechanism)
+		{
+			using var client = new Pop3Client ();
+			await client.ConnectAsync (new Pop3ReplayStream (CreateIncompleteSaslCommands (), true), "localhost", 110, SecureSocketOptions.None);
+			client.AuthenticationMechanisms.Add ("SCRAM-SHA-256-PLUS");
+			client.Authenticated += (sender, e) => Assert.Fail ("Unexpected Authenticated event.");
+
+			if (explicitMechanism)
+				Assert.ThrowsAsync<AuthenticationException> (() => client.AuthenticateAsync (new SaslMechanismScramSha256Plus ("user", "pencil")));
+			else
+				Assert.ThrowsAsync<AuthenticationException> (() => client.AuthenticateAsync ("user", "pencil"));
+
+			Assert.That (client.IsAuthenticated, Is.False);
+		}
+
 		[Test]
 		public void TestSaslAuthentication ()
 		{

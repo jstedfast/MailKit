@@ -1,5 +1,10 @@
 # Release Notes
 
+## Unreleased
+
+* IMAP, POP3 and SMTP now reject premature SASL success responses, so
+  SCRAM and SCRAM-PLUS cannot succeed without verifying the server signature.
+
 ## MailKit 5.2.0 (2026-12-21)
 
 MailKit now depends on MimeKit.Core 5.2.0, which includes security fixes for
