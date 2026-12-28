@@ -368,8 +368,39 @@ namespace MailKit.Net.Imap.Offline {
 
 		internal Guid[] GetArrivalKeys (Guid folder, SortOrder order, bool excludeDeleted, Dictionary<Guid, OfflineImapMessage> edits, CancellationToken cancellationToken)
 		{
+			return ReadArrivalIndex (folder, order, excludeDeleted, edits, "", static (key, _, _) => key, cancellationToken);
+		}
+
+		/// <summary>
+		/// Reads detached arrival metadata, applying uncommitted flag changes by membership key.
+		/// </summary>
+		internal (Guid Key, DateTimeOffset? InternalDate, bool? IsDeleted)[] GetArrivals (Guid folder, SortOrder order,
+			Dictionary<Guid, OfflineImapMessage> edits, CancellationToken cancellationToken)
+		{
+			// Only ambiguous index values need a payload lookup: missing dates share the
+			// minimum instant, and not_deleted=0 covers both deleted and unknown flags.
+			string columns = FormattableString.Invariant ($@",CASE WHEN arrival='0001-01-01 00:00:00' THEN
+				(SELECT json_extract(payload,'$.InternalDate') FROM entries WHERE kind=1 AND key=a.key) ELSE arrival END,
+				CASE WHEN not_deleted=1 THEN 0 WHEN
+				(SELECT json_extract(payload,'$.Flags') FROM entries WHERE kind=1 AND key=a.key) & {(int) MessageFlags.Deleted} THEN 1 END");
+
+			return ReadArrivalIndex (folder, order, false, edits, columns, ReadArrival, cancellationToken);
+		}
+
+		static (Guid, DateTimeOffset?, bool?) ReadArrival (Guid key, SqliteDataReader reader, OfflineImapMessage? edit)
+		{
+			DateTimeOffset? date = reader.IsDBNull (2) ? null : DateTimeOffset.Parse (reader.GetString (2), CultureInfo.InvariantCulture,
+				DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
+			bool? deleted = edit != null ? edit.IsDeleted : reader.IsDBNull (3) ? null : reader.GetBoolean (3);
+
+			return (key, date, deleted);
+		}
+
+		T[] ReadArrivalIndex<T> (Guid folder, SortOrder order, bool excludeDeleted, Dictionary<Guid, OfflineImapMessage> edits,
+			string columns, Func<Guid, SqliteDataReader, OfflineImapMessage?, T> project, CancellationToken cancellationToken)
+		{
 			using var command = connection.CreateCommand ();
-			var keys = new List<Guid> ();
+			var rows = new List<T> ();
 
 			using var registration = cancellationToken.Register (() => SQLitePCL.raw.sqlite3_interrupt (connection.Handle));
 
@@ -380,8 +411,8 @@ namespace MailKit.Net.Imap.Offline {
 
 				cancellationToken.ThrowIfCancellationRequested ();
 
-				bool projectFlags = excludeDeleted && edits.Count != 0;
-				command.CommandText = "SELECT key,not_deleted FROM arrival_members WHERE folder=$folder" + (excludeDeleted && !projectFlags ? " AND not_deleted=1" : "") +
+				bool projectFlags = edits.Count != 0 && (excludeDeleted || columns.Length != 0);
+				command.CommandText = "SELECT key,not_deleted" + columns + " FROM arrival_members a WHERE folder=$folder" + (excludeDeleted && !projectFlags ? " AND not_deleted=1" : "") +
 					" ORDER BY arrival" + (order == SortOrder.Descending ? " DESC" : "") + ",uid,key";
 				command.Parameters.AddWithValue ("$folder", folder.ToString ("D"));
 
@@ -390,15 +421,19 @@ namespace MailKit.Net.Imap.Offline {
 				while (reader.Read ()) {
 					cancellationToken.ThrowIfCancellationRequested ();
 					var key = Guid.ParseExact (reader.GetString (0), "N");
+					OfflineImapMessage? edit = null;
 
-					if (!projectFlags || (edits.TryGetValue (key, out var item) ? KnownNotDeleted (item) : reader.GetBoolean (1)))
-						keys.Add (key);
+					if (projectFlags)
+						edits.TryGetValue (key, out edit);
+
+					if (!excludeDeleted || !projectFlags || (edit != null ? KnownNotDeleted (edit) : reader.GetBoolean (1)))
+						rows.Add (project (key, reader, edit));
 				}
 			} catch (SqliteException ex) when (ex.SqliteErrorCode == 9 && cancellationToken.IsCancellationRequested) {
 				throw new OperationCanceledException ("The cached arrival query was canceled.", ex, cancellationToken);
 			}
 
-			return keys.ToArray ();
+			return rows.ToArray ();
 		}
 
 		static T Read<T> (string json, JsonTypeInfo<T> type) where T : class

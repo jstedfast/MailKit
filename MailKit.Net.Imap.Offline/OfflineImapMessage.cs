@@ -76,6 +76,13 @@ namespace MailKit.Net.Imap.Offline {
 		public bool? IsSeen => (Fields & MessageSummaryItems.Flags) != 0 || (KnownFlags & MessageFlags.Seen) != 0 ?
 			(Flags & MessageFlags.Seen) != 0 : (bool?) null;
 
+		/// <summary>
+		/// Gets whether the membership is marked deleted, or null if the flag is unknown.
+		/// </summary>
+		[JsonIgnore]
+		internal bool? IsDeleted => (Flags & MessageFlags.Deleted) != 0 ? true :
+			(Fields & MessageSummaryItems.Flags) != 0 || (KnownFlags & MessageFlags.Deleted) != 0 ? false : (bool?) null;
+
 		[JsonInclude, JsonIgnore (Condition = JsonIgnoreCondition.WhenWritingNull)]
 		internal List<string>? AbsentKeywords { get; set; }
 

@@ -1090,6 +1090,13 @@ namespace UnitTests.Net.Imap.Offline {
 				command.Parameters.AddWithValue ("$deleted", (int) MessageFlags.Deleted);
 				command.ExecuteNonQuery ();
 
+				(Guid Key, DateTimeOffset? InternalDate, bool? IsDeleted)[] projected;
+
+				using (var loaded = new OfflineImapAccount (directory, "test")) {
+					projected = loaded.GetCachedArrivals (folder, SortOrder.Descending);
+					Assert.That (loaded.GetCachedArrivalKeys (folder, SortOrder.Descending, true), Is.EqualTo (projected.Take (3).Select (a => a.Key)));
+				}
+
 				using var account = new OfflineImapAccount (directory, "test", true);
 				var keys = account.GetSummaries (folder, 0, 5, SortOrder.Ascending).Select (m => m.Key).ToArray ();
 				Assert.That (account.GetIndexedInternalDates (folder, 10).Count, Is.EqualTo (legacy ? 0 : 3));
@@ -1100,6 +1107,20 @@ namespace UnitTests.Net.Imap.Offline {
 				Assert.That (dates[1] - dates[2], Is.EqualTo (TimeSpan.FromTicks (1)));
 				Assert.That (account.GetIndexedInternalDates (folder, 11), Is.Empty);
 				Assert.That (account.GetCachedArrivalKeys (folder, SortOrder.Descending, true), Is.EqualTo (new[] { keys[0], keys[1], keys[2] }));
+				var arrivals = account.GetCachedArrivals (folder, SortOrder.Descending);
+				Assert.That (arrivals, Is.EqualTo (projected));
+				Assert.That (arrivals.Select (a => a.Key), Is.EqualTo (new[] { keys[0], keys[1], keys[2], keys[3] }));
+				Assert.That (arrivals.Select (a => a.InternalDate), Is.EqualTo (new DateTimeOffset?[] { dates[1], dates[2], dates[3], null }));
+				Assert.That (arrivals.Select (a => a.IsDeleted), Is.EqualTo (new bool?[] { false, false, false, null }));
+				Assert.Throws<OperationCanceledException> (() => account.GetCachedArrivals (folder, SortOrder.Ascending, new CancellationToken (true)));
+				Assert.Throws<ArgumentOutOfRangeException> (() => account.GetCachedArrivals (folder, (SortOrder) 99));
+				Assert.Throws<ArgumentException> (() => account.GetCachedArrivals (Guid.Empty, SortOrder.Ascending));
+				Assert.Throws<KeyNotFoundException> (() => account.GetCachedArrivals (Guid.NewGuid (), SortOrder.Ascending));
+
+				command.CommandText = "UPDATE entries SET payload=json_set(payload,'$.Flags',$deleted,'$.KnownFlags',$deleted) WHERE kind=1 AND json_extract(payload,'$.Uid')=4";
+				command.ExecuteNonQuery ();
+				arrivals = account.GetCachedArrivals (folder, SortOrder.Descending);
+				Assert.That (arrivals[3].IsDeleted, Is.True);
 
 				command.CommandText = "UPDATE entries SET payload=json_remove(payload,'$.InternalDate') WHERE kind=1 AND json_extract(payload,'$.Uid')=1";
 				command.ExecuteNonQuery ();
@@ -1109,6 +1130,9 @@ namespace UnitTests.Net.Imap.Offline {
 				command.CommandText = "UPDATE entries SET payload=json_set(payload,'$.Size','unreadable') WHERE kind=1 AND json_extract(payload,'$.Uid')=3";
 				command.ExecuteNonQuery ();
 				Assert.That (account.GetCachedArrivalKeys (folder, SortOrder.Descending, true), Is.EqualTo (new[] { keys[2], keys[0] }));
+				arrivals = account.GetCachedArrivals (folder, SortOrder.Ascending);
+				Assert.That (arrivals.Select (a => a.Key), Is.EqualTo (new[] { keys[0], keys[3], keys[1], keys[2] }));
+				Assert.That (arrivals.Select (a => a.IsDeleted), Is.EqualTo (new bool?[] { false, true, true, false }));
 			} finally {
 				Directory.Delete (directory, true);
 			}

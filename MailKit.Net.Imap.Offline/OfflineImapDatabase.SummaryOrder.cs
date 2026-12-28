@@ -73,8 +73,7 @@ namespace MailKit.Net.Imap.Offline {
 	{
 		static bool KnownNotDeleted (OfflineImapMessage message)
 		{
-			return (message.Flags & MessageFlags.Deleted) == 0 &&
-				((message.Fields & MessageSummaryItems.Flags) != 0 || (message.KnownFlags & MessageFlags.Deleted) != 0);
+			return message.IsDeleted == false;
 		}
 
 		readonly struct SummaryOrderValues

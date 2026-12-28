@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* `OfflineImapAccount.GetCachedArrivals` reads membership keys, internal
+  dates and deletion states in arrival order without loading full summaries
+  from the SQLite arrival index.
+
 * `OfflineImapAccount.PrefetchMessagesAsync` downloads small originals for
   offline search without marking them read. Its account-wide budget expires
   older automatic copies first. `OpenRetainedContent` keeps an opened

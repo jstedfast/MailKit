@@ -968,26 +968,81 @@ namespace MailKit.Net.Imap.Offline {
 				}
 			}
 
-			var hits = new List<(long Date, uint Uid, Guid Key)> ();
+			return ProjectedArrivals (folderKey, order, excludeDeleted, cancellationToken).Select (h => h.Key).ToArray ();
+		}
+
+		/// <summary>
+		/// Gets cached envelope memberships, internal dates and deletion states in arrival order.
+		/// </summary>
+		/// <remarks>
+		/// The snapshot includes pending edits and never contacts the server. Keys identify local
+		/// memberships, not server UIDs. Missing dates sort as the earliest possible instant.
+		/// Equal dates use ascending UID, then membership key, in either direction.
+		/// </remarks>
+		/// <param name="folderKey">The local mailbox key.</param>
+		/// <param name="order">Ascending or descending arrival time.</param>
+		/// <param name="cancellationToken">Cancels local index creation or reading.</param>
+		/// <returns>Membership keys with UTC internal dates and Deleted flag values. Unknown values are null.</returns>
+		/// <exception cref="ArgumentException">
+		/// The mailbox key is empty.
+		/// </exception>
+		/// <exception cref="ArgumentOutOfRangeException">
+		/// The order is neither ascending nor descending.
+		/// </exception>
+		/// <exception cref="KeyNotFoundException">
+		/// The mailbox is not cached.
+		/// </exception>
+		/// <exception cref="ObjectDisposedException">
+		/// The account was disposed.
+		/// </exception>
+		/// <exception cref="InvalidDataException">
+		/// The cached arrival index is incomplete.
+		/// </exception>
+		/// <exception cref="OperationCanceledException">
+		/// The operation was canceled.
+		/// </exception>
+		public (Guid Key, DateTimeOffset? InternalDate, bool? IsDeleted)[] GetCachedArrivals (Guid folderKey, SortOrder order, CancellationToken cancellationToken = default)
+		{
+			RequiredKey (folderKey);
+			if (order != SortOrder.Ascending && order != SortOrder.Descending)
+				throw new ArgumentOutOfRangeException (nameof (order));
+
+			lock (loadLock) {
+				ThrowIfDisposed ();
+				cancellationToken.ThrowIfCancellationRequested ();
+
+				if (pageStore != null && journalView == null) {
+					if (pageStore.FindFolder (folderKey) == null)
+						throw new KeyNotFoundException ("Unknown mailbox.");
+
+					return pageStore.GetArrivals (folderKey, order, deferredEdits, cancellationToken);
+				}
+			}
+
+			return ProjectedArrivals (folderKey, order, false, cancellationToken);
+		}
+
+		(Guid Key, DateTimeOffset? InternalDate, bool? IsDeleted)[] ProjectedArrivals (Guid folderKey, SortOrder order, bool excludeDeleted, CancellationToken cancellationToken)
+		{
+			var hits = new List<(DateTimeOffset? Date, uint Uid, Guid Key, bool? Deleted)> ();
 
 			foreach (var row in GetSearchRows (folderKey, false, cancellationToken)) {
 				cancellationToken.ThrowIfCancellationRequested ();
 
 				var item = row.Item;
 
-				if (item.Envelope == null || (excludeDeleted && ((item.Flags & MessageFlags.Deleted) != 0 ||
-					((item.Fields & MessageSummaryItems.Flags) == 0 && (item.KnownFlags & MessageFlags.Deleted) == 0))))
+				if (item.Envelope == null || (excludeDeleted && item.IsDeleted != false))
 					continue;
 
-				hits.Add ((item.InternalDate?.UtcDateTime.Ticks ?? 0, item.Uid, item.Key));
+				hits.Add ((item.InternalDate?.ToUniversalTime (), item.Uid, item.Key, item.IsDeleted));
 			}
 
-			var sorted = order == SortOrder.Descending ? hits.OrderByDescending (h => h.Date) : hits.OrderBy (h => h.Date);
-			var keys = sorted.ThenBy (h => h.Uid).ThenBy (h => h.Key).Select (h => h.Key).ToArray ();
+			var sorted = order == SortOrder.Descending ? hits.OrderByDescending (h => h.Date.GetValueOrDefault ()) : hits.OrderBy (h => h.Date.GetValueOrDefault ());
+			var rows = sorted.ThenBy (h => h.Uid).ThenBy (h => h.Key).Select (h => (h.Key, h.Date, h.Deleted)).ToArray ();
 
 			cancellationToken.ThrowIfCancellationRequested ();
 
-			return keys;
+			return rows;
 		}
 
 		/// <summary>
