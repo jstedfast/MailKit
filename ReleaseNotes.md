@@ -1,6 +1,11 @@
 # Release Notes
 
-## Unreleased
+## MailKit 5.2.1 (2026-12-28)
+
+MailKit now depends on MimeKit.Core 5.2.1, which fixes a stack overflow
+when converting deeply nested TNEF messages to MIME.
+
+### Security Fixes
 
 * IMAP now rejects oversized COPYUID, ESEARCH and MODIFIED results before
   expanding ranges or allocating arrays for COPY, MOVE and STORE commands.
@@ -10,6 +15,11 @@
   for a single capability.
 * IMAP, POP3 and SMTP now reject premature SASL success responses, so
   SCRAM and SCRAM-PLUS cannot succeed without verifying the server signature.
+
+### Bug Fixes
+
+* Sorting messages by an annotation attribute now treats missing attributes
+  as empty values instead of throwing a `KeyNotFoundException` (#2048).
 
 ## MailKit 5.2.0 (2026-12-21)
 

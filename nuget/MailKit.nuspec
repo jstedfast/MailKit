@@ -2,7 +2,7 @@
 <package xmlns="http://schemas.microsoft.com/packaging/2011/08/nuspec.xsd">
   <metadata minClientVersion="2.12">
     <id>MailKit</id>
-    <version>5.2.0</version>
+    <version>5.2.1</version>
     <title>MailKit</title>
     <authors>Jeffrey Stedfast</authors>
     <owners>Jeffrey Stedfast</owners>
@@ -26,14 +26,20 @@ Features include:
     </description>
     <summary>An Open Source .NET mail-client library for Windows, Mac, Linux, and mobile platforms such as iOS and Android.</summary>
     <releaseNotes>
-MailKit 5.2.0 highlights:
+MailKit 5.2.1 highlights:
 
-* Updated MimeKit.Core to 5.2.0 for security fixes in MIME parsing, header processing and TNEF decoding.
-* Fixed quadratic memory and CPU use when parsing deeply nested IMAP body structures and serialized BodyPart trees.
-* NTLM authentication now rejects malformed TargetInfo attributes instead of hanging or crashing.
-* Fixed a NullReferenceException when a forced disconnect races with network stream cleanup and ensured pending socket I/O completes.
-* Fixed a NullReferenceException when disposing an unconnected IMAP client with connection duration metrics enabled. Disposal after disconnect no longer records a second duration.
-* A rejected IMAP SELECT or EXAMINE now closes the previously selected folder locally instead of leaving IsOpen true.
+MailKit now depends on MimeKit.Core 5.2.1, which fixes a stack overflow when converting deeply nested TNEF messages to MIME.
+
+Security Fixes
+
+* IMAP now rejects oversized COPYUID, ESEARCH and MODIFIED results before expanding ranges or allocating arrays for COPY, MOVE and STORE commands.
+* Fixed quadratic processing of long IMAP RIGHTS= values in AccessRights.
+* IMAP, POP3 and SMTP now deduplicate capability values in linear time on average and reject servers advertising more than 32 distinct values for a single capability.
+* IMAP, POP3 and SMTP now reject premature SASL success responses, so SCRAM and SCRAM-PLUS cannot succeed without verifying the server signature.
+
+Bug Fixes
+
+* Sorting messages by an annotation attribute now treats missing attributes as empty values instead of throwing a KeyNotFoundException (#2048).
 
 Full release notes: https://github.com/jstedfast/MailKit/blob/master/ReleaseNotes.md
     </releaseNotes>
@@ -60,37 +66,37 @@ Full release notes: https://github.com/jstedfast/MailKit/blob/master/ReleaseNote
         <dependency id="System.Formats.Asn1" version="10.0.0" />
         <dependency id="Microsoft.Bcl.AsyncInterfaces" version="10.0.0" />
         <dependency id="System.Threading.Tasks.Extensions" version="4.6.3" />
-        <dependency id="MimeKit.Core" version="5.2.0" />
+        <dependency id="MimeKit.Core" version="5.2.1" />
       </group>
       <group targetFramework="net47">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
         <dependency id="Microsoft.Bcl.AsyncInterfaces" version="10.0.0" />
         <dependency id="System.Threading.Tasks.Extensions" version="4.6.3" />
-        <dependency id="MimeKit.Core" version="5.2.0" />
+        <dependency id="MimeKit.Core" version="5.2.1" />
       </group>
       <group targetFramework="net48">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
         <dependency id="Microsoft.Bcl.AsyncInterfaces" version="10.0.0" />
         <dependency id="System.Threading.Tasks.Extensions" version="4.6.3" />
-        <dependency id="MimeKit.Core" version="5.2.0" />
+        <dependency id="MimeKit.Core" version="5.2.1" />
       </group>
       <group targetFramework="net8.0">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
-        <dependency id="MimeKit.Core" version="5.2.0" />
+        <dependency id="MimeKit.Core" version="5.2.1" />
       </group>
       <group targetFramework="net10.0">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
-        <dependency id="MimeKit.Core" version="5.2.0" />
+        <dependency id="MimeKit.Core" version="5.2.1" />
       </group>
       <group targetFramework="netstandard2.0">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
         <dependency id="Microsoft.Bcl.AsyncInterfaces" version="10.0.0" />
         <dependency id="System.Threading.Tasks.Extensions" version="4.6.3" />
-        <dependency id="MimeKit.Core" version="5.2.0" />
+        <dependency id="MimeKit.Core" version="5.2.1" />
       </group>
       <group targetFramework="netstandard2.1">
         <dependency id="System.Formats.Asn1" version="10.0.0" />
-        <dependency id="MimeKit.Core" version="5.2.0" />
+        <dependency id="MimeKit.Core" version="5.2.1" />
       </group>
     </dependencies>
   </metadata>
