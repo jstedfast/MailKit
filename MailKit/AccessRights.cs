@@ -37,6 +37,7 @@ namespace MailKit {
 	/// </remarks>
 	public class AccessRights : ICollection<AccessRight>
 	{
+		readonly HashSet<AccessRight> set = new HashSet<AccessRight> ();
 		readonly List<AccessRight> list = new List<AccessRight> ();
 
 		/// <summary>
@@ -123,7 +124,7 @@ namespace MailKit {
 		/// <param name="right">The access right.</param>
 		public bool Add (AccessRight right)
 		{
-			if (list.Contains (right))
+			if (!set.Add (right))
 				return false;
 
 			list.Add (right);
@@ -190,6 +191,7 @@ namespace MailKit {
 		/// </remarks>
 		public void Clear ()
 		{
+			set.Clear ();
 			list.Clear ();
 		}
 
@@ -203,7 +205,7 @@ namespace MailKit {
 		/// <param name="right">The access right.</param>
 		public bool Contains (AccessRight right)
 		{
-			return list.Contains (right);
+			return set.Contains (right);
 		}
 
 		/// <summary>
@@ -242,6 +244,9 @@ namespace MailKit {
 		/// <param name="right">The access right.</param>
 		public bool Remove (AccessRight right)
 		{
+			if (!set.Remove (right))
+				return false;
+
 			return list.Remove (right);
 		}
 

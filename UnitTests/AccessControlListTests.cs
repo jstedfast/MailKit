@@ -96,6 +96,27 @@ namespace UnitTests {
 		}
 
 		[Test]
+		public void TestAccessRightsAddRange ()
+		{
+			var chars = new char[8192];
+			for (int i = 0; i < chars.Length; i++)
+				chars[i] = (char) (i + 32);
+
+			var value = new string (chars);
+			var rights = new AccessRights (value + value);
+
+			Assert.That (rights.ToString (), Is.EqualTo (value));
+			Assert.That (rights.Remove (AccessRight.OpenFolder), Is.True);
+			Assert.That (rights.Contains (AccessRight.OpenFolder), Is.False);
+			Assert.That (rights.Add (AccessRight.OpenFolder), Is.True);
+			Assert.That (rights[rights.Count - 1], Is.EqualTo (AccessRight.OpenFolder));
+
+			rights.Clear ();
+			rights.AddRange ("rRr");
+			Assert.That (rights.ToString (), Is.EqualTo ("rR"));
+		}
+
+		[Test]
 		public void TestAccessRights ()
 		{
 			var expected = new [] { AccessRight.OpenFolder, AccessRight.CreateFolder, AccessRight.DeleteFolder, AccessRight.ExpungeFolder, AccessRight.AppendMessages, AccessRight.SetMessageDeleted };

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+* Fixed quadratic processing of long IMAP `RIGHTS=` values in `AccessRights`.
 * IMAP, POP3 and SMTP now deduplicate capability values in linear time on
   average and reject servers advertising more than 32 distinct values
   for a single capability.
