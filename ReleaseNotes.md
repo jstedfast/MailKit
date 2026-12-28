@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* IMAP, POP3 and SMTP now deduplicate capability values in linear time on
+  average and reject servers advertising more than 32 distinct values
+  for a single capability.
 * IMAP, POP3 and SMTP now reject premature SASL success responses, so
   SCRAM and SCRAM-PLUS cannot succeed without verifying the server signature.
 

@@ -64,12 +64,13 @@ namespace MailKit.Net.Imap {
 		// Note: ImapCapability values must be sequential, starting at 0.
 		static readonly int CapabilityCount = Enum.GetNames (typeof (ImapCapability)).Length;
 
-		readonly CapabilityNameTable table = new CapabilityNameTable ();
+		readonly CapabilityNameTable table;
 		readonly ulong[] bits = new ulong[(CapabilityCount + 63) / 64];
 		int count;
 
 		internal ImapCapabilities ()
 		{
+			table = new CapabilityNameTable (message => new ImapProtocolException (message, ProtocolErrorType.InvalidResponse));
 		}
 
 		/// <summary>
@@ -90,6 +91,8 @@ namespace MailKit.Net.Imap {
 		/// </exception>
 		public ImapCapabilities (IEnumerable<ImapCapability> capabilities, IEnumerable<string>? names = null)
 		{
+			table = new CapabilityNameTable ();
+
 			if (capabilities is null)
 				throw new ArgumentNullException (nameof (capabilities));
 

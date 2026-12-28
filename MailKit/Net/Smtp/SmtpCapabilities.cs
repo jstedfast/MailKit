@@ -62,12 +62,13 @@ namespace MailKit.Net.Smtp {
 		// Note: SmtpCapability values must be sequential, starting at 0.
 		static readonly int CapabilityCount = Enum.GetNames (typeof (SmtpCapability)).Length;
 
-		readonly CapabilityNameTable table = new CapabilityNameTable ();
+		readonly CapabilityNameTable table;
 		readonly ulong[] bits = new ulong[(CapabilityCount + 63) / 64];
 		int count;
 
 		internal SmtpCapabilities ()
 		{
+			table = new CapabilityNameTable (message => new SmtpProtocolException (message, ProtocolErrorType.InvalidResponse));
 		}
 
 		/// <summary>
@@ -88,6 +89,8 @@ namespace MailKit.Net.Smtp {
 		/// </exception>
 		public SmtpCapabilities (IEnumerable<SmtpCapability> capabilities, IEnumerable<string>? names = null)
 		{
+			table = new CapabilityNameTable ();
+
 			if (capabilities is null)
 				throw new ArgumentNullException (nameof (capabilities));
 
