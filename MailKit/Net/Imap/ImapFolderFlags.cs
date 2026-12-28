@@ -45,9 +45,15 @@ namespace MailKit.Net.Imap
 			UniqueIdSet? chunk = null;
 
 			if (modseq.HasValue) {
+				int remaining = ic.UniqueIds!.Count;
+
 				foreach (var rc in ic.RespCodes.OfType<ModifiedResponseCode> ()) {
 					if (rc.UidSet == null)
 						continue;
+
+					ValidateResponseSet (rc.UidSet, remaining, "MODIFIED");
+
+					remaining -= rc.UidSet.Count;
 
 					if (chunk != null)
 						chunk.AddRange (rc.UidSet);
@@ -72,15 +78,19 @@ namespace MailKit.Net.Imap
 			ic.ThrowIfNotOk ("STORE");
 		}
 
-		static IList<int> GetUnmodified (ImapCommand ic, ulong? modseq)
+		static IList<int> GetUnmodified (ImapCommand ic, ulong? modseq, int maxCount)
 		{
 			if (modseq.HasValue) {
 				var rc = ic.RespCodes.OfType<ModifiedResponseCode> ().FirstOrDefault ();
 
 				if (rc != null && rc.UidSet != null) {
+					ValidateResponseSet (rc.UidSet, maxCount, "MODIFIED");
+
 					var unmodified = new int[rc.UidSet.Count];
-					for (int i = 0; i < unmodified.Length; i++)
-						unmodified[i] = (int) (rc.UidSet[i].Id - 1);
+					int i = 0;
+
+					foreach (var uid in rc.UidSet)
+						unmodified[i++] = (int) (uid.Id - 1);
 
 					return unmodified;
 				}
@@ -401,7 +411,7 @@ namespace MailKit.Net.Imap
 
 			ProcessStoreResponse (ic);
 
-			var unmodified = GetUnmodified (ic, request.UnchangedSince);
+			var unmodified = GetUnmodified (ic, request.UnchangedSince, indexes.Count);
 
 			request.OnCompleted (this, indexes, unmodified);
 
@@ -467,7 +477,7 @@ namespace MailKit.Net.Imap
 
 			ProcessStoreResponse (ic);
 
-			var unmodified = GetUnmodified (ic, request.UnchangedSince);
+			var unmodified = GetUnmodified (ic, request.UnchangedSince, indexes.Count);
 
 			request.OnCompleted (this, indexes, unmodified);
 
@@ -830,7 +840,7 @@ namespace MailKit.Net.Imap
 
 			ProcessStoreResponse (ic);
 
-			var unmodified = GetUnmodified (ic, request.UnchangedSince);
+			var unmodified = GetUnmodified (ic, request.UnchangedSince, indexes.Count);
 
 			request.OnCompleted (this, indexes, unmodified);
 
@@ -896,7 +906,7 @@ namespace MailKit.Net.Imap
 
 			ProcessStoreResponse (ic);
 
-			var unmodified = GetUnmodified (ic, request.UnchangedSince);
+			var unmodified = GetUnmodified (ic, request.UnchangedSince, indexes.Count);
 
 			request.OnCompleted (this, indexes, unmodified);
 

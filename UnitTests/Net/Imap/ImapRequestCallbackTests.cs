@@ -402,6 +402,68 @@ namespace UnitTests.Net.Imap {
 		}
 
 		[Test]
+		public async Task TestInvalidCopyUid ([Values] bool async, [Values ("1:3 101:102", "1:2,1:2 101:104")] string mapping)
+		{
+			var commands = CreateSession ();
+			commands.Add (Respond ("A00000007 UID COPY 1:3 \"Archived Messages\"\r\n", $"OK [COPYUID 85 {mapping}] Copy completed"));
+			commands.Add (new ImapReplayCommand ("A00000008 LOGOUT\r\n", "gmail.logout.txt"));
+
+			var (client, inbox, archived) = await ConnectAsync (commands, async);
+			var request = new RecordingCopyRequest (archived);
+
+			if (async)
+				Assert.ThrowsAsync<ImapProtocolException> (() => inbox.CopyToAsync (Uids, request));
+			else
+				Assert.Throws<ImapProtocolException> (() => inbox.CopyTo (Uids, request));
+
+			Assert.That (request.CompletedMaps, Is.Empty);
+			await DisconnectAsync (client, async);
+		}
+
+		[Test]
+		public async Task TestOversizedSearchForCopy ([Values] bool async)
+		{
+			var commands = CreateSession ();
+			commands.Add (Respond ("A00000007 SEARCH UID 1:3\r\n", new [] { "* ESEARCH ALL 4:1" }, "OK Search completed"));
+			commands.Add (new ImapReplayCommand ("A00000008 LOGOUT\r\n", "gmail.logout.txt"));
+
+			var (client, inbox, archived) = await ConnectAsync (commands, async);
+			client.Capabilities.Disable (ImapCapability.UidPlus);
+
+			if (async)
+				Assert.ThrowsAsync<ImapProtocolException> (() => inbox.CopyToAsync (Uids, archived));
+			else
+				Assert.Throws<ImapProtocolException> (() => inbox.CopyTo (Uids, archived));
+
+			await DisconnectAsync (client, async);
+		}
+
+		[Test]
+		public async Task TestOversizedModified ([Values] bool async)
+		{
+			var commands = CreateSession ();
+			commands.Add (Respond ("A00000007 UID STORE 1:3 (UNCHANGEDSINCE 5) +FLAGS.SILENT (\\Deleted)\r\n",
+				new [] { "* OK [MODIFIED 1:2] Store" }, "OK [MODIFIED 2:3] Store completed"));
+			commands.Add (Respond ("A00000008 STORE 1:3 (UNCHANGEDSINCE 5) +FLAGS.SILENT (\\Deleted)\r\n", "OK [MODIFIED 1:4] Store completed"));
+			commands.Add (new ImapReplayCommand ("A00000009 LOGOUT\r\n", "gmail.logout.txt"));
+
+			var (client, inbox, _) = await ConnectAsync (commands, async);
+			var request = new RecordingStoreFlagsRequest (StoreAction.Add, MessageFlags.Deleted) { Silent = true, UnchangedSince = 5 };
+
+			if (async) {
+				Assert.ThrowsAsync<ImapProtocolException> (() => inbox.StoreAsync (Uids, request));
+				Assert.ThrowsAsync<ImapProtocolException> (() => inbox.StoreAsync (Indexes, request));
+			} else {
+				Assert.Throws<ImapProtocolException> (() => inbox.Store (Uids, request));
+				Assert.Throws<ImapProtocolException> (() => inbox.Store (Indexes, request));
+			}
+
+			Assert.That (request.CompletedUids, Is.Empty);
+			Assert.That (request.CompletedIndexes, Is.Empty);
+			await DisconnectAsync (client, async);
+		}
+
+		[Test]
 		public async Task TestCopyCallbacks ([Values] bool async)
 		{
 			var commands = CreateSession ();

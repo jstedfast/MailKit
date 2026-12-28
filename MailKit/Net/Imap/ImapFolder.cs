@@ -5559,9 +5559,20 @@ namespace MailKit.Net.Imap {
 			return ic;
 		}
 
-		IList<int> ProcessGetIndexesResponse (ImapCommand ic)
+		static void ValidateResponseSet (IList<UniqueId> uids, int maxCount, string response)
+		{
+			long count = uids is UniqueIdSet set ? set.LongCount : uids.Count;
+
+			if (count > maxCount)
+				throw new ImapProtocolException ($"The {response} response contains more messages than requested.", ProtocolErrorType.InvalidResponse);
+		}
+
+		IList<int> ProcessGetIndexesResponse (ImapCommand ic, int maxCount)
 		{
 			var results = ProcessSearchResponse (ic);
+
+			ValidateResponseSet (results.UniqueIds, maxCount, "SEARCH");
+
 			var indexes = new int[results.UniqueIds.Count];
 			int i = 0;
 
@@ -5577,7 +5588,7 @@ namespace MailKit.Net.Imap {
 
 			Engine.Run (ic);
 
-			return ProcessGetIndexesResponse (ic);
+			return ProcessGetIndexesResponse (ic, uids.Count);
 		}
 
 		async Task<IList<int>> GetIndexesAsync (IList<UniqueId> uids, CancellationToken cancellationToken)
@@ -5586,7 +5597,7 @@ namespace MailKit.Net.Imap {
 
 			await Engine.RunAsync (ic).ConfigureAwait (false);
 
-			return ProcessGetIndexesResponse (ic);
+			return ProcessGetIndexesResponse (ic, uids.Count);
 		}
 
 		void ValidateArguments (IList<UniqueId> uids, IMailFolder destination)
@@ -5602,6 +5613,11 @@ namespace MailKit.Net.Imap {
 			var rc = ic.GetResponseCode (ImapResponseCodeType.CopyUid);
 
 			if (rc is CopyUidResponseCode copy) {
+				ValidateResponseSet (copy.SourceUidSet, ic.UniqueIds!.Count, "COPYUID");
+
+				if (copy.SourceUidSet.LongCount != copy.DestinationUidSet.LongCount)
+					throw new ImapProtocolException ("The COPYUID source and destination sets have different sizes.", ProtocolErrorType.InvalidResponse);
+
 				if (dest == null) {
 					dest = new UniqueIdSet (copy.DestinationUidSet.Validity, copy.DestinationUidSet.SortOrder);
 					src = new UniqueIdSet (copy.SourceUidSet.Validity, copy.SourceUidSet.SortOrder);
