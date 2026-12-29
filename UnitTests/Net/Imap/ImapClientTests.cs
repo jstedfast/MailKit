@@ -3012,6 +3012,65 @@ namespace UnitTests.Net.Imap {
 			}
 		}
 
+		const string ScramNonce = "rOprNGfwEbeRWgbNEkqO";
+
+		static List<ImapReplayCommand> CreateIncompleteSaslCommands (bool explicitMechanism)
+		{
+			const string command = "A00000000 AUTHENTICATE SCRAM-SHA-256\r\n";
+			var success = Encoding.ASCII.GetBytes ("A00000000 OK Authenticated\r\n");
+			var commands = new List<ImapReplayCommand> {
+				new ImapReplayCommand ("", Encoding.ASCII.GetBytes ("* OK [CAPABILITY IMAP4rev1 AUTH=SCRAM-SHA-256 AUTH=PLAIN] Ready\r\n"))
+			};
+
+			if (explicitMechanism) {
+				// RFC 7677, section 3, but the server omits its final signature.
+				const string nonce = ScramNonce + "%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0";
+				var initial = Convert.ToBase64String (Encoding.ASCII.GetBytes ("n,,n=user,r=" + ScramNonce));
+				var challenge = Convert.ToBase64String (Encoding.ASCII.GetBytes ("r=" + nonce + ",s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096"));
+				var final = Convert.ToBase64String (Encoding.ASCII.GetBytes ("c=biws,r=" + nonce + ",p=dHzbZapWIk4jUhN+Ute9ytag9zjfMHgsqmmiz7AndVQ="));
+
+				commands.Add (new ImapReplayCommand (command, ImapReplayCommandResponse.Plus));
+				commands.Add (new ImapReplayCommand (initial + "\r\n", Encoding.ASCII.GetBytes ("+ " + challenge + "\r\n")));
+				commands.Add (new ImapReplayCommand (final + "\r\n", success));
+			} else {
+				commands.Add (new ImapReplayCommand (command, success));
+			}
+
+			return commands;
+		}
+
+		[TestCase (true)]
+		[TestCase (false)]
+		public void TestIncompleteSaslAuthentication (bool explicitMechanism)
+		{
+			using var client = new ImapClient { TagPrefix = 'A' };
+			client.Connect (new ImapReplayStream (CreateIncompleteSaslCommands (explicitMechanism), false), "localhost", 143, SecureSocketOptions.None);
+			client.Authenticated += (sender, e) => Assert.Fail ("Unexpected Authenticated event.");
+
+			if (explicitMechanism)
+				Assert.Throws<AuthenticationException> (() => client.Authenticate (new SaslMechanismScramSha256 ("user", "pencil") { cnonce = ScramNonce }));
+			else
+				Assert.Throws<AuthenticationException> (() => client.Authenticate ("user", "pencil"));
+
+			Assert.That (client.IsAuthenticated, Is.False);
+		}
+
+		[TestCase (true)]
+		[TestCase (false)]
+		public async Task TestIncompleteSaslAuthenticationAsync (bool explicitMechanism)
+		{
+			using var client = new ImapClient { TagPrefix = 'A' };
+			await client.ConnectAsync (new ImapReplayStream (CreateIncompleteSaslCommands (explicitMechanism), true), "localhost", 143, SecureSocketOptions.None);
+			client.Authenticated += (sender, e) => Assert.Fail ("Unexpected Authenticated event.");
+
+			if (explicitMechanism)
+				Assert.ThrowsAsync<AuthenticationException> (() => client.AuthenticateAsync (new SaslMechanismScramSha256 ("user", "pencil") { cnonce = ScramNonce }));
+			else
+				Assert.ThrowsAsync<AuthenticationException> (() => client.AuthenticateAsync ("user", "pencil"));
+
+			Assert.That (client.IsAuthenticated, Is.False);
+		}
+
 		static List<ImapReplayCommand> CreateSaslAuthenticationCommands ()
 		{
 			return new List<ImapReplayCommand> {

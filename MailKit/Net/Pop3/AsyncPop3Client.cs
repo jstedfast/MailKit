@@ -153,6 +153,7 @@ namespace MailKit.Net.Pop3
 					throw new AuthenticationException ();
 
 				pc.ThrowIfError ();
+				mechanism.CheckAuthentication ();
 
 				await OnAuthenticatedAsync (ctx.AuthMessage!, cancellationToken).ConfigureAwait (false);
 			} catch (Exception ex) {
@@ -268,6 +269,7 @@ namespace MailKit.Net.Pop3
 							continue;
 
 						pc.ThrowIfError ();
+						sasl.CheckAuthentication ();
 
 						await OnAuthenticatedAsync (ctx.AuthMessage!, cancellationToken).ConfigureAwait (false);
 						return;

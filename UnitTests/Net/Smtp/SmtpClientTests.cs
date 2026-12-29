@@ -1715,6 +1715,60 @@ namespace UnitTests.Net.Smtp {
 			}
 		}
 
+		static List<SmtpReplayCommand> CreateIncompleteSaslCommands ()
+		{
+			return new List<SmtpReplayCommand> {
+				new SmtpReplayCommand ("", "comcast-greeting.txt"),
+				new SmtpReplayCommand ("EHLO localhost\r\n", "comcast-ehlo.txt"),
+				new SmtpReplayCommand ("AUTH LOGIN\r\n", "comcast-auth-login-username.txt"),
+				new SmtpReplayCommand ("dXNlcm5hbWU=\r\n", "comcast-auth-login.txt")
+			};
+		}
+
+		static SaslMechanismLogin CreateCompletedLoginMechanism ()
+		{
+			// Completion of a previous exchange must not count toward the new one.
+			var sasl = new SaslMechanismLogin ("username", "password");
+			sasl.Challenge (string.Empty);
+			sasl.Challenge (string.Empty);
+			Assert.That (sasl.IsAuthenticated, Is.True);
+			return sasl;
+		}
+
+		[TestCase (true)]
+		[TestCase (false)]
+		public void TestIncompleteSaslAuthentication (bool explicitMechanism)
+		{
+			using var client = new SmtpClient { LocalDomain = "localhost" };
+			client.Connect (new SmtpReplayStream (CreateIncompleteSaslCommands (), false), "localhost", 25, SecureSocketOptions.None);
+			client.AuthenticationMechanisms.Remove ("PLAIN");
+			client.Authenticated += (sender, e) => Assert.Fail ("Unexpected Authenticated event.");
+
+			if (explicitMechanism)
+				Assert.Throws<AuthenticationException> (() => client.Authenticate (CreateCompletedLoginMechanism ()));
+			else
+				Assert.Throws<AuthenticationException> (() => client.Authenticate ("username", "password"));
+
+			Assert.That (client.IsAuthenticated, Is.False);
+		}
+
+		[TestCase (true)]
+		[TestCase (false)]
+		public async Task TestIncompleteSaslAuthenticationAsync (bool explicitMechanism)
+		{
+			using var client = new SmtpClient { LocalDomain = "localhost" };
+			await client.ConnectAsync (new SmtpReplayStream (CreateIncompleteSaslCommands (), true), "localhost", 25, SecureSocketOptions.None);
+			client.AuthenticationMechanisms.Remove ("PLAIN");
+			client.Authenticated += (sender, e) => Assert.Fail ("Unexpected Authenticated event.");
+
+			if (explicitMechanism)
+				Assert.ThrowsAsync<AuthenticationException> (() => client.AuthenticateAsync (CreateCompletedLoginMechanism ()));
+			else
+				Assert.ThrowsAsync<AuthenticationException> (() => client.AuthenticateAsync ("username", "password"));
+
+			Assert.That (client.IsAuthenticated, Is.False);
+		}
+
 		sealed class CancelOnAuthChallengeStream : SmtpReplayStream
 		{
 			readonly CancellationTokenSource cancellation;
@@ -3036,22 +3090,23 @@ namespace UnitTests.Net.Smtp {
 			}
 		}
 
-		static List<SmtpReplayCommand> CreateSaslExceptionProperlyResetsCommands ()
+		static List<SmtpReplayCommand> CreateSaslExceptionProperlyResetsCommands (string resetResponse)
 		{
 			return new List<SmtpReplayCommand> {
 				new SmtpReplayCommand ("", "comcast-greeting.txt"),
 				new SmtpReplayCommand ("EHLO unit-tests.mimekit.org\r\n", "comcast-ehlo+digest-md5.txt"),
 				new SmtpReplayCommand ("AUTH DIGEST-MD5\r\n", "comcast-auth-digest-md5.txt"),
 				new SmtpReplayCommand ("dXNlcm5hbWU9ImNocmlzIixyZWFsbT0iZWx3b29kLmlubm9zb2Z0LmNvbSIsbm9uY2U9Ik9BNk1HOXRFUUdtMmhoIixjbm9uY2U9Ik9BNk1IWGg2VnFUclJrIixuYz0wMDAwMDAwMSxxb3A9ImF1dGgiLGRpZ2VzdC11cmk9InNtdHAvZWx3b29kLmlubm9zb2Z0LmNvbSIscmVzcG9uc2U9NTJmZjQ0OTA3ZjcyMzE0NDgxYjVjMDk4YzcwOGViZjMsY2hhcnNldD11dGYtOCxhbGdvcml0aG09bWQ1LXNlc3M=\r\n", "comcast-auth-digest-md5-response.txt"),
-				new SmtpReplayCommand ("\r\n", "comcast-auth-digest-md5-reset.txt"),
+				new SmtpReplayCommand ("\r\n", resetResponse),
 				new SmtpReplayCommand ("QUIT\r\n", "comcast-quit.txt")
 			};
 		}
 
-		[Test]
-		public void TestSaslExceptionProperlyResets ()
+		[TestCase ("comcast-auth-digest-md5-reset.txt")]
+		[TestCase ("auth-successful.txt")]
+		public void TestSaslExceptionProperlyResets (string resetResponse)
 		{
-			var commands = CreateSaslExceptionProperlyResetsCommands ();
+			var commands = CreateSaslExceptionProperlyResetsCommands (resetResponse);
 
 			using (var client = new SmtpClient ()) {
 				client.LocalDomain = "unit-tests.mimekit.org";
@@ -3092,7 +3147,7 @@ namespace UnitTests.Net.Smtp {
 					client.Authenticate (sasl);
 					Assert.Fail ("Expected AuthenticationException");
 				} catch (AuthenticationException ax) {
-					// yay!
+					Assert.That (ax.InnerException, Is.TypeOf<SaslException> ());
 				} catch (Exception ex) {
 					Assert.Fail ($"Unexpected exception in Authenticate: {ex}");
 				}
@@ -3109,10 +3164,11 @@ namespace UnitTests.Net.Smtp {
 			}
 		}
 
-		[Test]
-		public async Task TestSaslExceptionProperlyResetsAsync ()
+		[TestCase ("comcast-auth-digest-md5-reset.txt")]
+		[TestCase ("auth-successful.txt")]
+		public async Task TestSaslExceptionProperlyResetsAsync (string resetResponse)
 		{
-			var commands = CreateSaslExceptionProperlyResetsCommands ();
+			var commands = CreateSaslExceptionProperlyResetsCommands (resetResponse);
 
 			using (var client = new SmtpClient ()) {
 				client.LocalDomain = "unit-tests.mimekit.org";
@@ -3153,7 +3209,7 @@ namespace UnitTests.Net.Smtp {
 					await client.AuthenticateAsync (sasl);
 					Assert.Fail ("Expected AuthenticationException");
 				} catch (AuthenticationException ax) {
-					// yay!
+					Assert.That (ax.InnerException, Is.TypeOf<SaslException> ());
 				} catch (Exception ex) {
 					Assert.Fail ($"Unexpected exception in Authenticate: {ex}");
 				}

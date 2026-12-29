@@ -46,6 +46,18 @@ namespace UnitTests.Net.Pop3 {
 		}
 
 		[Test]
+		public void TestCapabilityValueLimit ()
+		{
+			var capabilities = new Pop3Capabilities ();
+
+			for (int i = 0; i < 32; i++)
+				capabilities.AddName ("X-TEST Value" + i);
+
+			Assert.Throws<Pop3ProtocolException> (() => capabilities.AddName ("x-test value0 extra"));
+			Assert.That (capabilities.GetValues ("X-TEST"), Has.Count.EqualTo (32));
+		}
+
+		[Test]
 		public void TestCapabilityValuesAreSequential ()
 		{
 			// Pop3Capabilities uses the enum values as bit indexes, so they must be 0, 1, 2, ...

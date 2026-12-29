@@ -47,6 +47,19 @@ namespace UnitTests.Net.Imap {
 		}
 
 		[Test]
+		public void TestCapabilityValueLimit ()
+		{
+			var capabilities = new ImapCapabilities ();
+
+			for (int i = 0; i < 32; i++)
+				capabilities.AddName ("X-TEST=Value" + i);
+
+			capabilities.AddName ("x-test=value0");
+			Assert.Throws<ImapProtocolException> (() => capabilities.AddName ("X-TEST=extra"));
+			Assert.That (capabilities.Contains ("X-TEST=extra"), Is.False);
+		}
+
+		[Test]
 		public void TestCapabilityValuesAreSequential ()
 		{
 			// ImapCapabilities uses the enum values as bit indexes, so they must be 0, 1, 2, ...

@@ -93,6 +93,14 @@ namespace MailKit {
 				return n1 ? 1 : (n2 ? -1  : 0);
 			}
 
+			static string GetValue (Annotation? annotation, AnnotationAttribute attribute)
+			{
+				if (annotation != null && annotation.Properties.TryGetValue (attribute, out var value))
+					return value ?? string.Empty;
+
+				return string.Empty;
+			}
+
 			public int Compare (T? x, T? y)
 			{
 				int cmp = 0;
@@ -105,8 +113,8 @@ namespace MailKit {
 						var xannotation = x!.Annotations?.FirstOrDefault (a => a.Entry == annotation.Entry);
 						var yannotation = y!.Annotations?.FirstOrDefault (a => a.Entry == annotation.Entry);
 
-						var xvalue = xannotation?.Properties[annotation.Attribute] ?? string.Empty;
-						var yvalue = yannotation?.Properties[annotation.Attribute] ?? string.Empty;
+						var xvalue = GetValue (xannotation, annotation.Attribute);
+						var yvalue = GetValue (yannotation, annotation.Attribute);
 
 						cmp = string.Compare (xvalue, yvalue, StringComparison.OrdinalIgnoreCase);
 						break;

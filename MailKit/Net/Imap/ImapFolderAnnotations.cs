@@ -345,7 +345,7 @@ namespace MailKit.Net.Imap
 
 			ProcessStoreAnnotationsResponse (ic);
 
-			var unmodified = GetUnmodified (ic, request.UnchangedSince);
+			var unmodified = GetUnmodified (ic, request.UnchangedSince, indexes.Count);
 
 			request.OnCompleted (this, indexes, unmodified);
 
@@ -416,7 +416,7 @@ namespace MailKit.Net.Imap
 
 			ProcessStoreAnnotationsResponse (ic);
 
-			var unmodified = GetUnmodified (ic, request.UnchangedSince);
+			var unmodified = GetUnmodified (ic, request.UnchangedSince, indexes.Count);
 
 			request.OnCompleted (this, indexes, unmodified);
 

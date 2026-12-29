@@ -32,6 +32,16 @@ namespace UnitTests {
 	public class UniqueIdSetTests
 	{
 		[Test]
+		public void TestLargeRangeCounts ()
+		{
+			Assert.That (UniqueIdSet.TryParse ("1:4294967295,4294967295:1", out var uids), Is.True);
+			Assert.That (uids.LongCount, Is.EqualTo (2L * uint.MaxValue));
+			Assert.That (uids.Count, Is.EqualTo (int.MaxValue));
+			Assert.That (uids[1].Id, Is.EqualTo (2));
+			Assert.That (uids.IndexOf (new UniqueId (uint.MaxValue)), Is.EqualTo (-1));
+		}
+
+		[Test]
 		public void TestArgumentExceptions ()
 		{
 			var uids = new UniqueIdSet (SortOrder.Ascending);

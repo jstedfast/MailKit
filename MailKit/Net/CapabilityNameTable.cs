@@ -38,14 +38,24 @@ namespace MailKit.Net {
 	/// </remarks>
 	sealed class CapabilityNameTable
 	{
+		const int MaxValuesPerCapability = 32;
+
+		sealed class CapabilityValues
+		{
+			public readonly HashSet<string> Set = new HashSet<string> (StringComparer.OrdinalIgnoreCase);
+			public readonly List<string> List = new List<string> ();
+		}
+
 		static readonly ReadOnlyCollection<string> Empty = new ReadOnlyCollection<string> (Array.Empty<string> ());
 
-		readonly Dictionary<string, List<string>> values = new Dictionary<string, List<string>> (StringComparer.OrdinalIgnoreCase);
+		readonly Dictionary<string, CapabilityValues> values = new Dictionary<string, CapabilityValues> (StringComparer.OrdinalIgnoreCase);
+		readonly Func<string, ProtocolException>? createProtocolException;
 		readonly HashSet<string> set = new HashSet<string> (StringComparer.OrdinalIgnoreCase);
 		readonly List<string> names = new List<string> ();
 
-		public CapabilityNameTable ()
+		public CapabilityNameTable (Func<string, ProtocolException>? createProtocolException = null)
 		{
+			this.createProtocolException = createProtocolException;
 			Names = names.AsReadOnly ();
 		}
 
@@ -61,17 +71,20 @@ namespace MailKit.Net {
 
 		public void AddValue (string key, string value)
 		{
-			if (!values.TryGetValue (key, out var list)) {
-				list = new List<string> ();
-				values.Add (key, list);
+			if (!values.TryGetValue (key, out var entry)) {
+				entry = new CapabilityValues ();
+				values.Add (key, entry);
 			}
 
-			foreach (var item in list) {
-				if (item.Equals (value, StringComparison.OrdinalIgnoreCase))
+			if (createProtocolException != null && entry.List.Count >= MaxValuesPerCapability) {
+				if (entry.Set.Contains (value))
 					return;
+
+				throw createProtocolException ("Too many values for a single capability.");
 			}
 
-			list.Add (value);
+			if (entry.Set.Add (value))
+				entry.List.Add (value);
 		}
 
 		/// <summary>
@@ -82,12 +95,12 @@ namespace MailKit.Net {
 			if (atom.Length == 0)
 				return;
 
-			Add (atom);
-
 			int index = atom.IndexOf ('=');
 
 			if (index > 0 && index + 1 < atom.Length)
 				AddValue (atom.Substring (0, index), atom.Substring (index + 1));
+
+			Add (atom);
 		}
 
 		/// <summary>
@@ -136,8 +149,8 @@ namespace MailKit.Net {
 
 		public IReadOnlyList<string> GetValues (string key)
 		{
-			if (values.TryGetValue (key, out var list))
-				return list.AsReadOnly ();
+			if (values.TryGetValue (key, out var entry))
+				return entry.List.AsReadOnly ();
 
 			return Empty;
 		}

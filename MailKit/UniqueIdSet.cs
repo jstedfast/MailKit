@@ -53,8 +53,8 @@ namespace MailKit {
 				End = end;
 			}
 
-			public int Count {
-				get { return (int) (Start <= End ? End - Start : Start - End) + 1; }
+			public long Count {
+				get { return (Start <= End ? End - Start : Start - End) + 1L; }
 			}
 
 			public bool Contains (uint uid)
@@ -65,19 +65,19 @@ namespace MailKit {
 				return uid <= Start && uid >= End;
 			}
 
-			public int IndexOf (uint uid)
+			public long IndexOf (uint uid)
 			{
 				if (Start <= End) {
 					if (uid < Start || uid > End)
 						return -1;
 
-					return (int) (uid - Start);
+					return uid - Start;
 				}
 
 				if (uid > Start || uid < End)
 					return -1;
 
-				return (int) (Start - uid);
+				return Start - uid;
 			}
 
 			public uint this [int index] {
@@ -227,6 +227,10 @@ namespace MailKit {
 		/// <value>The count.</value>
 		public int Count {
 			get { return (int) Math.Min (count, int.MaxValue); }
+		}
+
+		internal long LongCount {
+			get { return count; }
 		}
 
 		/// <summary>
@@ -623,13 +627,15 @@ namespace MailKit {
 		/// <param name="uid">The unique id.</param>
 		public int IndexOf (UniqueId uid)
 		{
-			int index = 0;
+			long offset = 0;
 
 			for (int i = 0; i < ranges.Count; i++) {
-				if (ranges[i].Contains (uid.Id))
-					return index + ranges[i].IndexOf (uid.Id);
+				long index = ranges[i].IndexOf (uid.Id);
 
-				index += ranges[i].Count;
+				if (index >= 0)
+					return offset + index <= int.MaxValue ? (int) (offset + index) : -1;
+
+				offset += ranges[i].Count;
 			}
 
 			return -1;
@@ -666,7 +672,7 @@ namespace MailKit {
 			if (index < 0 || index >= count)
 				throw new ArgumentOutOfRangeException (nameof (index));
 
-			int offset = 0;
+			long offset = 0;
 
 			for (int i = 0; i < ranges.Count; i++) {
 				if (index >= offset + ranges[i].Count) {
@@ -674,7 +680,7 @@ namespace MailKit {
 					continue;
 				}
 
-				var uid = ranges[i][index - offset];
+				var uid = ranges[i][(int) (index - offset)];
 				Remove (i, uid);
 				return;
 			}
@@ -699,7 +705,7 @@ namespace MailKit {
 				if (index < 0 || index >= count)
 					throw new ArgumentOutOfRangeException (nameof (index));
 
-				int offset = 0;
+				long offset = 0;
 
 				for (int i = 0; i < ranges.Count; i++) {
 					if (index >= offset + ranges[i].Count) {
@@ -707,7 +713,7 @@ namespace MailKit {
 						continue;
 					}
 
-					uint uid = ranges[i][index - offset];
+					uint uid = ranges[i][(int) (index - offset)];
 
 					return new UniqueId (Validity, uid);
 				}

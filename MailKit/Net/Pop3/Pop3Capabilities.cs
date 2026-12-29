@@ -64,12 +64,13 @@ namespace MailKit.Net.Pop3 {
 		// Note: Pop3Capability values must be sequential, starting at 0.
 		static readonly int CapabilityCount = Enum.GetNames (typeof (Pop3Capability)).Length;
 
-		readonly CapabilityNameTable table = new CapabilityNameTable ();
+		readonly CapabilityNameTable table;
 		readonly ulong[] bits = new ulong[(CapabilityCount + 63) / 64];
 		int count;
 
 		internal Pop3Capabilities ()
 		{
+			table = new CapabilityNameTable (message => new Pop3ProtocolException (message, ProtocolErrorType.InvalidResponse));
 		}
 
 		/// <summary>
@@ -90,6 +91,8 @@ namespace MailKit.Net.Pop3 {
 		/// </exception>
 		public Pop3Capabilities (IEnumerable<Pop3Capability> capabilities, IEnumerable<string>? names = null)
 		{
+			table = new CapabilityNameTable ();
+
 			if (capabilities is null)
 				throw new ArgumentNullException (nameof (capabilities));
 

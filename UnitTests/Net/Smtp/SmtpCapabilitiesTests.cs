@@ -46,6 +46,26 @@ namespace UnitTests.Net.Smtp {
 		}
 
 		[Test]
+		public void TestCapabilityValueLimit ()
+		{
+			var capabilities = new SmtpCapabilities ();
+			var values = new string[32];
+
+			for (int i = 0; i < values.Length; i++)
+				values[i] = "Value" + i;
+
+			capabilities.AddName ("X-TEST " + string.Join (" ", values));
+			capabilities.AddName ("x-test VALUE0 value31");
+			capabilities.AddName ("X-OTHER Value0");
+			Assert.That (capabilities.GetValues ("X-TEST"), Is.EqualTo (values));
+			Assert.Throws<SmtpProtocolException> (() => capabilities.AddName ("X-TEST=extra"));
+
+			capabilities.Clear ();
+			capabilities.AddName ("X-TEST Value0");
+			Assert.That (capabilities.GetValues ("X-TEST"), Is.EqualTo (new [] { "Value0" }));
+		}
+
+		[Test]
 		public void TestCapabilityValuesAreSequential ()
 		{
 			// SmtpCapabilities uses the enum values as bit indexes, so they must be 0, 1, 2, ...

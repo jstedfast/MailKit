@@ -254,6 +254,8 @@ namespace MailKit.Net.Smtp
 				}
 
 				if (response.StatusCode == SmtpStatusCode.AuthenticationSuccessful) {
+					mechanism.CheckAuthentication (saslException);
+
 					if (mechanism.NegotiatedSecurityLayer)
 						await EhloAsync (EhloState.Auth, cancellationToken).ConfigureAwait (false);
 					authenticated = true;
@@ -397,6 +399,8 @@ namespace MailKit.Net.Smtp
 					}
 
 					if (response.StatusCode == SmtpStatusCode.AuthenticationSuccessful) {
+						sasl.CheckAuthentication (saslException);
+
 						if (sasl.NegotiatedSecurityLayer)
 							await EhloAsync (EhloState.Auth, cancellationToken).ConfigureAwait (false);
 						authenticated = true;

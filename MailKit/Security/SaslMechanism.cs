@@ -232,6 +232,16 @@ namespace MailKit.Security {
 			get; protected set;
 		}
 
+		internal void CheckAuthentication (SaslException? exception = null)
+		{
+			// Server success cannot substitute for verifying the server's proof in SCRAM or DIGEST-MD5.
+			if (exception != null)
+				throw new AuthenticationException ($"The server reported success after {MechanismName} authentication failed.", exception);
+
+			if (!IsAuthenticated)
+				throw new AuthenticationException ($"The server reported success before {MechanismName} authentication completed.");
+		}
+
 		/// <summary>
 		/// Get whether or not channel-binding was negotiated by the SASL mechanism.
 		/// </summary>

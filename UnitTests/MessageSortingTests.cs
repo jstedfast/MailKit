@@ -215,6 +215,23 @@ namespace UnitTests {
 		}
 
 		[Test]
+		public void TestSortingByMissingAnnotationAttribute ()
+		{
+			var orderBy = new[] { new OrderByAnnotation (AnnotationEntry.AltSubject, AnnotationAttribute.SharedValue, SortOrder.Ascending) };
+			var messages = Create ();
+
+			// The message has an altsubject annotation, but only with a private value.
+			messages[2].Annotations[0].Properties.Clear ();
+			messages[2].Annotations[0].Properties.Add (AnnotationAttribute.PrivateValue, "zzzz");
+
+			var sorted = ((IEnumerable<MessageSummary>) messages).Sort (orderBy);
+			Assert.That (sorted.Select (message => message.Index), Is.EqualTo (new[] { 2, 0, 1 }));
+
+			messages.Sort (orderBy);
+			Assert.That (messages.Select (message => message.Index), Is.EqualTo (new[] { 2, 0, 1 }));
+		}
+
+		[Test]
 		public void TestSortingEnumerable ()
 		{
 			var messages = Create ();
