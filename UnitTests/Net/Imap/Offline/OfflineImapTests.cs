@@ -1002,6 +1002,70 @@ namespace UnitTests.Net.Imap.Offline {
 		}
 
 		[Test]
+		public void TestPersistentHeaderIndex ()
+		{
+			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));
+			var folder = Guid.NewGuid ();
+			var fields = new HeaderSet (new[] { "List-Id", "List-Unsubscribe" });
+			var batch = Enumerable.Range (1, 512).Select (i => new UniqueId (10, (uint) i)).ToArray ();
+			var tail = new[] { new UniqueId (10, 513), new UniqueId (10, 514) };
+			const string policy = "lists.v1";
+			Guid token;
+
+			try {
+				// An unreadable summary field must not prevent header-only indexing.
+				SeedDeferredInbox (directory, folder, 514, 256);
+				using var db = new SqliteConnection (new SqliteConnectionStringBuilder { DataSource = Path.Combine (directory, "account.db"), Pooling = false }.ToString ());
+				db.Open ();
+				using var command = db.CreateCommand ();
+				command.CommandText = @"UPDATE entries SET payload=json_set(payload,'$.HeaderValues',
+					json_object('LIST-ID',json_array(),'LIST-UNSUBSCRIBE',json_array())) WHERE kind=1;
+					UPDATE entries SET payload=json_set(payload,'$.HeaderValues.LIST-ID',json_array('News'))
+						WHERE kind=1 AND json_extract(payload,'$.Uid') IN (1,513);
+					UPDATE entries SET payload=json_remove(payload,'$.HeaderValues.LIST-UNSUBSCRIBE')
+						WHERE kind=1 AND json_extract(payload,'$.Uid')=514;";
+				command.ExecuteNonQuery ();
+
+				using (var account = new OfflineImapAccount (directory, "test", true)) {
+					token = account.GetHeaderIndexCoverage (folder, 10, policy).Token;
+					Assert.That (account.IndexCachedHeaders (folder, batch, policy, fields, h => h["List-Id"]), Is.Empty);
+					using var stop = new CancellationTokenSource ();
+					Assert.Throws<OperationCanceledException> (() => account.IndexCachedHeaders (folder, tail, policy, fields, h => {
+						stop.Cancel ();
+						return h["List-Id"];
+					}, stop.Token));
+				}
+
+				using var reopened = new OfflineImapAccount (directory, "test", true);
+				Assert.That (reopened.GetHeaderIndexCoverage (folder, 10, policy), Is.EqualTo ((token, 512)));
+				Assert.That (reopened.IndexCachedHeaders (folder, batch, policy, fields, h => throw new AssertionException ("Reindexed a warm page.")), Is.Empty);
+				Assert.That (reopened.IndexCachedHeaders (folder, tail, policy, fields, h => h["List-Id"]), Is.EqualTo (new[] { tail[1] }));
+				Assert.That (reopened.FindIndexedHeaders (folder, 10, policy, "News"), Is.EqualTo (new[] { batch[0], tail[0] }));
+				Assert.That (reopened.FindIndexedHeaders (folder, 10, policy, "news"), Is.Empty);
+				Assert.That (reopened.GetHeaderIndexCoverage (folder, 10, "lists.v2").Count, Is.Zero);
+				Assert.Catch<InvalidOperationException> (() => reopened.GetHeaderIndexCoverage (folder, 11, policy));
+
+				command.CommandText = @"INSERT OR REPLACE INTO entries SELECT kind,key,json_set(payload,'$.Flags',1)
+					FROM entries WHERE kind=1 AND json_extract(payload,'$.Uid')=1;";
+				command.ExecuteNonQuery ();
+				Assert.That (reopened.GetHeaderIndexCoverage (folder, 10, policy), Is.EqualTo ((token, 513)));
+				command.CommandText = @"INSERT OR REPLACE INTO entries SELECT kind,key,json_set(payload,'$.HeaderValues.LIST-ID',json_array('Other'))
+					FROM entries WHERE kind=1 AND json_extract(payload,'$.Uid')=1;
+					UPDATE entries SET payload=json_remove(payload,'$.HeaderValues') WHERE kind=1 AND json_extract(payload,'$.Uid')=2;
+					DELETE FROM entries WHERE kind=1 AND json_extract(payload,'$.Uid')=513;";
+				command.ExecuteNonQuery ();
+				var changed = reopened.GetHeaderIndexCoverage (folder, 10, policy);
+				Assert.That (changed.Token, Is.Not.EqualTo (token));
+				Assert.That (changed.Count, Is.EqualTo (510));
+				Assert.That (reopened.FindIndexedHeaders (folder, 10, policy, "News"), Is.Empty);
+				Assert.That (reopened.IndexCachedHeaders (folder, batch, policy, fields, h => h["List-Id"]), Is.EqualTo (new[] { batch[1] }));
+				Assert.That (reopened.FindIndexedHeaders (folder, 10, policy, "Other"), Is.EqualTo (new[] { batch[0] }));
+			} finally {
+				Directory.Delete (directory, true);
+			}
+		}
+
+		[Test]
 		public void TestCachedSummaryOrdersAfterLegacyWrites ()
 		{
 			var directory = Path.Combine (TestContext.CurrentContext.WorkDirectory, Guid.NewGuid ().ToString ("N"));

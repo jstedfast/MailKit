@@ -239,6 +239,161 @@ namespace MailKit.Net.Imap.Offline {
 			return Convert.ToInt32 (cmd.ExecuteScalar ());
 		}
 
+		// A legacy writer can replace an entry without firing a DELETE trigger. Compare
+		// the old payload before replacement. Flag changes and additional fetched fields
+		// do not invalidate a projection of previously fetched, immutable headers.
+		static void CreateHeaderIndex (SqliteCommand cmd)
+		{
+			const string invalidate = @"DELETE FROM header_keys WHERE member=new.key AND EXISTS (
+				SELECT 1 FROM entries e WHERE e.kind=1 AND e.key=new.key AND (
+					json_extract(e.payload,'$.FolderKey') IS NOT json_extract(new.payload,'$.FolderKey') OR
+					json_extract(e.payload,'$.Uid') IS NOT json_extract(new.payload,'$.Uid') OR
+					(json_extract(e.payload,'$.HeaderValues') IS NOT json_extract(new.payload,'$.HeaderValues') AND EXISTS (
+						SELECT key,value FROM json_each(e.payload,'$.HeaderValues') EXCEPT
+						SELECT key,value FROM json_each(new.payload,'$.HeaderValues')))));";
+
+			cmd.CommandText = @"CREATE TABLE IF NOT EXISTS header_indexes (
+					id INTEGER PRIMARY KEY,folder TEXT NOT NULL,validity INTEGER NOT NULL,policy TEXT NOT NULL,
+					token BLOB NOT NULL,n INTEGER NOT NULL,UNIQUE(folder,validity,policy));
+				CREATE TABLE IF NOT EXISTS header_keys (
+					idx INTEGER NOT NULL,uid INTEGER NOT NULL,member TEXT NOT NULL,value TEXT,
+					PRIMARY KEY(idx,uid)) WITHOUT ROWID;
+				CREATE INDEX IF NOT EXISTS header_members ON header_keys(member);
+				CREATE INDEX IF NOT EXISTS header_matches ON header_keys(idx,value,uid) WHERE value IS NOT NULL;
+				CREATE TRIGGER IF NOT EXISTS header_add AFTER INSERT ON header_keys BEGIN
+					UPDATE header_indexes SET n=n+1 WHERE id=new.idx; END;
+				CREATE TRIGGER IF NOT EXISTS header_remove AFTER DELETE ON header_keys BEGIN
+					UPDATE header_indexes SET n=n-1,token=randomblob(16) WHERE id=old.idx; END;
+				CREATE TRIGGER IF NOT EXISTS header_delete AFTER DELETE ON entries WHEN old.kind=1 BEGIN
+					DELETE FROM header_keys WHERE member=old.key; END;
+				CREATE TRIGGER IF NOT EXISTS header_insert BEFORE INSERT ON entries WHEN new.kind=1 BEGIN " + invalidate + @" END;
+				CREATE TRIGGER IF NOT EXISTS header_update BEFORE UPDATE ON entries WHEN old.kind=1 BEGIN " + invalidate + " END;";
+			cmd.ExecuteNonQuery ();
+		}
+
+		/// <summary>
+		/// Gets the persistent index identity, loss token and number of covered server UIDs.
+		/// </summary>
+		internal (long Id, Guid Token, int Count) GetHeaderIndex (Guid folder, uint validity, string policy)
+		{
+			using var cmd = connection.CreateCommand ();
+
+			cmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='header_indexes'";
+			if (cmd.ExecuteScalar () == null) {
+				using var transaction = connection.BeginTransaction ();
+
+				cmd.Transaction = transaction;
+				CreateHeaderIndex (cmd);
+				transaction.Commit ();
+				cmd.Transaction = null;
+			}
+
+			cmd.Parameters.AddWithValue ("$folder", folder.ToString ("D"));
+			cmd.Parameters.AddWithValue ("$validity", (long) validity);
+			cmd.Parameters.AddWithValue ("$policy", policy);
+			const string query = "SELECT id,token,n FROM header_indexes WHERE folder=$folder AND validity=$validity AND policy=$policy";
+
+			cmd.CommandText = query;
+			using (var reader = cmd.ExecuteReader ()) {
+				if (reader.Read ())
+					return (reader.GetInt64 (0), new Guid ((byte[]) reader.GetValue (1)), reader.GetInt32 (2));
+			}
+
+			cmd.CommandText = @"INSERT OR IGNORE INTO header_indexes(folder,validity,policy,token,n)
+				VALUES($folder,$validity,$policy,randomblob(16),0); " + query;
+			using var created = cmd.ExecuteReader ();
+
+			created.Read ();
+			return (created.GetInt64 (0), new Guid ((byte[]) created.GetValue (1)), created.GetInt32 (2));
+		}
+
+		static MimeKit.HeaderList? ReadIndexHeaders (string json, HeaderSet fields)
+		{
+			using var document = JsonDocument.Parse (json);
+			var headers = new MimeKit.HeaderList ();
+			int found = 0;
+
+			foreach (var field in document.RootElement.EnumerateObject ()) {
+				if (!fields.Contains (field.Name))
+					continue;
+
+				found++;
+				foreach (var value in field.Value.EnumerateArray ())
+					headers.Add (field.Name, value.GetString ()!);
+			}
+
+			return found == fields.Count ? headers : null;
+		}
+
+		/// <summary>
+		/// Projects only unindexed memberships and returns UIDs requiring a header fetch.
+		/// </summary>
+		internal IList<UniqueId> IndexHeaders (long index, Guid folder, UniqueId[] uids, HeaderSet fields,
+			Func<MimeKit.HeaderList, string?> selector, CancellationToken cancellationToken)
+		{
+			using var transaction = connection.BeginTransaction ();
+			using var cmd = connection.CreateCommand ();
+			using var insert = connection.CreateCommand ();
+			var missing = new List<UniqueId> ();
+
+			cmd.Transaction = insert.Transaction = transaction;
+			cmd.CommandText = @"SELECT j.key,p.key,json_extract(e.payload,'$.HeaderValues')
+				FROM json_each($uids) j LEFT JOIN page_members p ON p.folder=$folder AND p.uid=j.value
+				LEFT JOIN entries e ON e.kind=1 AND e.key=p.key
+				WHERE NOT EXISTS (SELECT 1 FROM header_keys WHERE idx=$index AND uid=j.value)";
+			cmd.Parameters.AddWithValue ("$uids", "[" + string.Join (",", uids.Select (uid => uid.Id.ToString (CultureInfo.InvariantCulture))) + "]");
+			cmd.Parameters.AddWithValue ("$folder", folder.ToString ("D"));
+			cmd.Parameters.AddWithValue ("$index", index);
+
+			insert.CommandText = "INSERT INTO header_keys VALUES ($index,$uid,$member,$value)";
+			insert.Parameters.AddWithValue ("$index", index);
+			var uid = insert.Parameters.Add ("$uid", SqliteType.Integer);
+			var member = insert.Parameters.Add ("$member", SqliteType.Text);
+			var value = insert.Parameters.Add ("$value", SqliteType.Text);
+
+			using (var rows = cmd.ExecuteReader ()) {
+				while (rows.Read ()) {
+					cancellationToken.ThrowIfCancellationRequested ();
+
+					var id = uids[rows.GetInt32 (0)];
+					if (rows.IsDBNull (2) || ReadIndexHeaders (rows.GetString (2), fields) is not { } headers) {
+						missing.Add (id);
+						continue;
+					}
+
+					uid.Value = (long) id.Id;
+					member.Value = rows.GetString (1);
+					value.Value = (object?) selector (headers) ?? DBNull.Value;
+					insert.ExecuteNonQuery ();
+				}
+			}
+
+			cancellationToken.ThrowIfCancellationRequested ();
+			transaction.Commit ();
+			return missing;
+		}
+
+		/// <summary>
+		/// Reads matching server UIDs without loading their summaries or applying optimistic flags.
+		/// </summary>
+		internal UniqueId[] FindHeaderKeys (long index, uint validity, string value, CancellationToken cancellationToken)
+		{
+			using var cmd = connection.CreateCommand ();
+			var result = new List<UniqueId> ();
+
+			cmd.CommandText = "SELECT uid FROM header_keys WHERE idx=$index AND value=$value ORDER BY uid";
+			cmd.Parameters.AddWithValue ("$index", index);
+			cmd.Parameters.AddWithValue ("$value", value);
+
+			using var rows = cmd.ExecuteReader ();
+			while (rows.Read ()) {
+				cancellationToken.ThrowIfCancellationRequested ();
+				result.Add (new UniqueId (validity, (uint) rows.GetInt64 (0)));
+			}
+
+			return result.ToArray ();
+		}
+
 		internal Guid GetEnvelopeCoverageToken (Guid folder)
 		{
 			using var transaction = connection.BeginTransaction ();

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* `OfflineImapAccount.IndexCachedHeaders` persists application-defined
+  header keys in SQLite. `GetHeaderIndexCoverage` tracks checked UIDs
+  across restarts and `FindIndexedHeaders` looks up matching UIDs locally.
+
 * `OfflineImapAccount.GetCachedArrivals` reads membership keys, internal
   dates and deletion states in arrival order without loading full summaries
   from the SQLite arrival index.

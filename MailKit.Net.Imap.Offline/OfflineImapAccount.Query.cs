@@ -35,6 +35,145 @@ using MailKit.Search;
 namespace MailKit.Net.Imap.Offline {
 	public partial class OfflineImapAccount
 	{
+		OfflineImapDatabase HeaderIndexStore (Guid folderKey, uint uidValidity, string policyId, CancellationToken cancellationToken)
+		{
+			RequiredKey (folderKey);
+
+			if (uidValidity == 0)
+				throw new ArgumentOutOfRangeException (nameof (uidValidity));
+
+			if (string.IsNullOrWhiteSpace (policyId))
+				throw new ArgumentException ("A header index policy identifier is required.", nameof (policyId));
+
+			ThrowIfDisposed ();
+			cancellationToken.ThrowIfCancellationRequested ();
+
+			if (database is not OfflineImapDatabase store)
+				throw new NotSupportedException ("Header indexes require a SQLite cache.");
+
+			var folder = store.FindFolder (folderKey) ?? throw new KeyNotFoundException ("Unknown mailbox.");
+
+			if (folder.UidValidity != uidValidity)
+				throw new FolderIdentityException ();
+
+			return store;
+		}
+
+		/// <summary>
+		/// Gets the coverage of an application-defined header index in the SQLite cache.
+		/// </summary>
+		/// <remarks>
+		/// The token survives additions and restarts but changes when an indexed membership or
+		/// its cached header values are lost. Only reuse a verified UID inventory with the same
+		/// token. The count alone does not establish which UIDs are present.
+		/// </remarks>
+		/// <param name="folderKey">The cached mailbox key.</param>
+		/// <param name="uidValidity">The expected nonzero mailbox generation.</param>
+		/// <param name="policyId">Stable identifier for the field set and projection, including its version.</param>
+		/// <param name="cancellationToken">Cancels before reading the index.</param>
+		/// <returns>The loss token and count of indexed UIDs, including checked nonmatches.</returns>
+		/// <exception cref="ArgumentException">The key, generation or policy identifier is invalid.</exception>
+		/// <exception cref="KeyNotFoundException">The mailbox is unknown.</exception>
+		/// <exception cref="InvalidOperationException">The generation changed.</exception>
+		/// <exception cref="NotSupportedException">The account does not use SQLite.</exception>
+		/// <exception cref="ObjectDisposedException">The account was disposed.</exception>
+		/// <exception cref="OperationCanceledException">The operation was canceled.</exception>
+		/// <exception cref="Microsoft.Data.Sqlite.SqliteException">The index could not be opened.</exception>
+		public (Guid Token, int Count) GetHeaderIndexCoverage (Guid folderKey, uint uidValidity, string policyId, CancellationToken cancellationToken = default)
+		{
+			lock (loadLock) {
+				var store = HeaderIndexStore (folderKey, uidValidity, policyId, cancellationToken);
+				var index = store.GetHeaderIndex (folderKey, uidValidity, policyId);
+
+				return (index.Token, index.Count);
+			}
+		}
+
+		/// <summary>
+		/// Indexes a batch of cached header values without contacting the server.
+		/// </summary>
+		/// <remarks>
+		/// Only unindexed UIDs with all requested fields checked are projected. An absent
+		/// field is complete if the server returned no values for it. Cancellation rolls
+		/// back this batch without discarding earlier batches. Only the projected key is
+		/// stored in the index; do not return sensitive values as keys.
+		/// </remarks>
+		/// <param name="folderKey">The cached mailbox key.</param>
+		/// <param name="uids">Distinct server UIDs from one nonzero generation, up to <see cref="MembershipSeedBatchSize"/>.</param>
+		/// <param name="policyId">Stable identifier; change it if the fields or selector change.</param>
+		/// <param name="fields">Required header names.</param>
+		/// <param name="selector">Deterministic projection of these fields, or null for a nonmatch. Must not access the account.</param>
+		/// <param name="cancellationToken">Cancels the batch.</param>
+		/// <returns>UIDs whose membership or requested headers are missing.</returns>
+		/// <exception cref="ArgumentNullException">The UIDs, fields or selector are null.</exception>
+		/// <exception cref="ArgumentException">The key, batch, policy identifier or fields are invalid.</exception>
+		/// <exception cref="KeyNotFoundException">The mailbox is unknown.</exception>
+		/// <exception cref="InvalidOperationException">The generation changed.</exception>
+		/// <exception cref="NotSupportedException">The account does not use SQLite.</exception>
+		/// <exception cref="ObjectDisposedException">The account was disposed.</exception>
+		/// <exception cref="OperationCanceledException">The operation was canceled.</exception>
+		/// <exception cref="Microsoft.Data.Sqlite.SqliteException">The index could not be updated.</exception>
+		public IList<UniqueId> IndexCachedHeaders (Guid folderKey, UniqueId[] uids, string policyId, HeaderSet fields,
+			Func<MimeKit.HeaderList, string?> selector, CancellationToken cancellationToken = default)
+		{
+			if (uids == null)
+				throw new ArgumentNullException (nameof (uids));
+
+			if (fields == null)
+				throw new ArgumentNullException (nameof (fields));
+
+			if (selector == null)
+				throw new ArgumentNullException (nameof (selector));
+
+			if (fields.Count == 0 || fields.Exclude)
+				throw new ArgumentException ("Expected a nonempty set of included headers.", nameof (fields));
+
+			if (uids.Length == 0 || uids.Length > MembershipSeedBatchSize || uids.Any (uid => !uid.IsValid || uid.Validity != uids[0].Validity) ||
+				uids.Distinct ().Count () != uids.Length)
+				throw new ArgumentException ("Expected a batch of distinct UIDs from one generation.", nameof (uids));
+
+			lock (loadLock) {
+				var store = HeaderIndexStore (folderKey, uids[0].Validity, policyId, cancellationToken);
+				var index = store.GetHeaderIndex (folderKey, uids[0].Validity, policyId);
+
+				return store.IndexHeaders (index.Id, folderKey, uids, fields, selector, cancellationToken);
+			}
+		}
+
+		/// <summary>
+		/// Finds server UIDs with an exact, case-sensitive projected header key.
+		/// </summary>
+		/// <remarks>
+		/// This only searches indexed memberships. Verify coverage separately and read
+		/// current summaries for flags and pending local changes before acting on hits.
+		/// </remarks>
+		/// <param name="folderKey">The cached mailbox key.</param>
+		/// <param name="uidValidity">The expected nonzero mailbox generation.</param>
+		/// <param name="policyId">Versioned identifier used to index the headers.</param>
+		/// <param name="value">The projected key to match.</param>
+		/// <param name="cancellationToken">Cancels reading the index.</param>
+		/// <returns>Matching generation-qualified UIDs in ascending order.</returns>
+		/// <exception cref="ArgumentNullException">The value is null.</exception>
+		/// <exception cref="ArgumentException">The key, generation or policy identifier is invalid.</exception>
+		/// <exception cref="KeyNotFoundException">The mailbox is unknown.</exception>
+		/// <exception cref="InvalidOperationException">The generation changed.</exception>
+		/// <exception cref="NotSupportedException">The account does not use SQLite.</exception>
+		/// <exception cref="ObjectDisposedException">The account was disposed.</exception>
+		/// <exception cref="OperationCanceledException">The operation was canceled.</exception>
+		/// <exception cref="Microsoft.Data.Sqlite.SqliteException">The index could not be read.</exception>
+		public UniqueId[] FindIndexedHeaders (Guid folderKey, uint uidValidity, string policyId, string value, CancellationToken cancellationToken = default)
+		{
+			if (value == null)
+				throw new ArgumentNullException (nameof (value));
+
+			lock (loadLock) {
+				var store = HeaderIndexStore (folderKey, uidValidity, policyId, cancellationToken);
+				var index = store.GetHeaderIndex (folderKey, uidValidity, policyId);
+
+				return store.FindHeaderKeys (index.Id, uidValidity, value, cancellationToken);
+			}
+		}
+
 		/// <summary>
 		/// Collect the cached server UIDs of a mailbox generation, excluding local-only memberships.
 		/// </summary>
