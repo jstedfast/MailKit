@@ -56,7 +56,7 @@ jobs:
       - name: Run .NET restore
         shell: pwsh
         run: |
-          dotnet restore $env:SOLUTION_PATH
+          dotnet restore $env:SOLUTION_PATH -p:Configuration=$env:BUILD_CONFIGURATION
 
       - name: Run .NET tool restore
         shell: pwsh

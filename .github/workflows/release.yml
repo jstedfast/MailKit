@@ -124,7 +124,7 @@ jobs:
     - name: Restore MailKit.sln
       shell: pwsh
       run: |
-        dotnet restore MailKit.sln
+        dotnet restore MailKit.sln -p:Configuration=Release
 
     - name: Build MailKit
       shell: pwsh
