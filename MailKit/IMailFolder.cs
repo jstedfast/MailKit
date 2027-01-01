@@ -5791,7 +5791,9 @@ namespace MailKit {
 		/// <param name="cancellationToken">The cancellation token.</param>
 		/// <param name="progress">The progress reporting mechanism.</param>
 		/// <exception cref="System.ArgumentException">
-		/// <paramref name="uid"/> is invalid.
+		/// <para><paramref name="uid"/> is invalid.</para>
+		/// <para>-or-</para>
+		/// <para><paramref name="section"/> is invalid.</para>
 		/// </exception>
 		/// <exception cref="System.ArgumentNullException">
 		/// <paramref name="section"/> is <see langword="null" />.
@@ -5842,7 +5844,9 @@ namespace MailKit {
 		/// <param name="cancellationToken">The cancellation token.</param>
 		/// <param name="progress">The progress reporting mechanism.</param>
 		/// <exception cref="System.ArgumentException">
-		/// <paramref name="uid"/> is invalid.
+		/// <para><paramref name="uid"/> is invalid.</para>
+		/// <para>-or-</para>
+		/// <para><paramref name="section"/> is invalid.</para>
 		/// </exception>
 		/// <exception cref="System.ArgumentNullException">
 		/// <paramref name="section"/> is <see langword="null" />.
@@ -5895,7 +5899,9 @@ namespace MailKit {
 		/// <param name="cancellationToken">The cancellation token.</param>
 		/// <param name="progress">The progress reporting mechanism.</param>
 		/// <exception cref="System.ArgumentException">
-		/// <paramref name="uid"/> is invalid.
+		/// <para><paramref name="uid"/> is invalid.</para>
+		/// <para>-or-</para>
+		/// <para><paramref name="section"/> is invalid.</para>
 		/// </exception>
 		/// <exception cref="System.ArgumentNullException">
 		/// <paramref name="section"/> is <see langword="null" />.
@@ -5953,7 +5959,9 @@ namespace MailKit {
 		/// <param name="cancellationToken">The cancellation token.</param>
 		/// <param name="progress">The progress reporting mechanism.</param>
 		/// <exception cref="System.ArgumentException">
-		/// <paramref name="uid"/> is invalid.
+		/// <para><paramref name="uid"/> is invalid.</para>
+		/// <para>-or-</para>
+		/// <para><paramref name="section"/> is invalid.</para>
 		/// </exception>
 		/// <exception cref="System.ArgumentNullException">
 		/// <paramref name="section"/> is <see langword="null" />.
@@ -6008,6 +6016,9 @@ namespace MailKit {
 		/// <exception cref="System.ArgumentNullException">
 		/// <paramref name="section"/> is <see langword="null" />.
 		/// </exception>
+		/// <exception cref="System.ArgumentException">
+		/// <paramref name="section"/> is invalid.
+		/// </exception>
 		/// <exception cref="System.ArgumentOutOfRangeException">
 		/// <paramref name="index"/> is out of range.
 		/// </exception>
@@ -6055,6 +6066,9 @@ namespace MailKit {
 		/// <param name="progress">The progress reporting mechanism.</param>
 		/// <exception cref="System.ArgumentNullException">
 		/// <paramref name="section"/> is <see langword="null" />.
+		/// </exception>
+		/// <exception cref="System.ArgumentException">
+		/// <paramref name="section"/> is invalid.
 		/// </exception>
 		/// <exception cref="System.ArgumentOutOfRangeException">
 		/// <paramref name="index"/> is out of range.
@@ -6108,6 +6122,9 @@ namespace MailKit {
 		/// <param name="progress">The progress reporting mechanism.</param>
 		/// <exception cref="System.ArgumentNullException">
 		/// <paramref name="section"/> is <see langword="null" />.
+		/// </exception>
+		/// <exception cref="System.ArgumentException">
+		/// <paramref name="section"/> is invalid.
 		/// </exception>
 		/// <exception cref="System.ArgumentOutOfRangeException">
 		/// <para><paramref name="index"/> is out of range.</para>
@@ -6165,6 +6182,9 @@ namespace MailKit {
 		/// <param name="progress">The progress reporting mechanism.</param>
 		/// <exception cref="System.ArgumentNullException">
 		/// <paramref name="section"/> is <see langword="null" />.
+		/// </exception>
+		/// <exception cref="System.ArgumentException">
+		/// <paramref name="section"/> is invalid.
 		/// </exception>
 		/// <exception cref="System.ArgumentOutOfRangeException">
 		/// <para><paramref name="index"/> is out of range.</para>

@@ -1,5 +1,12 @@
 # Release Notes
 
+## Unreleased
+
+### Bug Fixes
+
+* Fixed validation of IMAP part specifiers and sections in `GetHeaders`,
+  `GetBodyPart`, `GetStream` and their asynchronous counterparts.
+
 ## MailKit 5.2.1 (2026-12-28)
 
 MailKit now depends on MimeKit.Core 5.2.1, which fixes a stack overflow

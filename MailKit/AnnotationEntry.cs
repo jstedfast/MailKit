@@ -152,26 +152,6 @@ namespace MailKit {
 				throw new ArgumentException ("Annotation entry paths must not end with '.'.", nameof (path));
 		}
 
-		static void ValidatePartSpecifier (string partSpecifier)
-		{
-			if (partSpecifier == null)
-				throw new ArgumentNullException (nameof (partSpecifier));
-
-			char pc = '\0';
-
-			for (int i = 0; i < partSpecifier.Length; i++) {
-				char c = partSpecifier[i];
-
-				if (!((c >= '0' && c <= '9') || c == '.') || (c == '.' && (pc == '.' || pc == '\0')))
-					throw new ArgumentException ("Invalid part-specifier.", nameof (partSpecifier));
-
-				pc = c;
-			}
-
-			if (pc == '.')
-				throw new ArgumentException ("Invalid part-specifier.", nameof (partSpecifier));
-		}
-
 		AnnotationEntry (string? partSpecifier, string entry, string path, AnnotationScope scope)
 		{
 			PartSpecifier = partSpecifier;
@@ -230,7 +210,7 @@ namespace MailKit {
 		/// </exception>
 		public AnnotationEntry (string partSpecifier, string path, AnnotationScope scope = AnnotationScope.Both)
 		{
-			ValidatePartSpecifier (partSpecifier);
+			BodyPart.ValidatePartSpecifier (partSpecifier);
 			ValidatePath (path);
 
 			switch (scope) {
@@ -266,7 +246,7 @@ namespace MailKit {
 			if (part == null)
 				throw new ArgumentNullException (nameof (part));
 
-			ValidatePartSpecifier (part.PartSpecifier);
+			BodyPart.ValidatePartSpecifier (part.PartSpecifier);
 			ValidatePath (path);
 
 			switch (scope) {

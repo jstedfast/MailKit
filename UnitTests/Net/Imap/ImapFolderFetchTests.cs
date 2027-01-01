@@ -208,10 +208,9 @@ namespace UnitTests.Net.Imap {
 			}
 		}
 
-		[Test]
-		public void TestArgumentExceptions ()
+		static List<ImapReplayCommand> CreateFetchSectionCommands ()
 		{
-			var commands = new List<ImapReplayCommand> {
+			return new List<ImapReplayCommand> {
 				new ImapReplayCommand ("", "dovecot.greeting.txt"),
 				new ImapReplayCommand ("A00000000 LOGIN username password\r\n", "dovecot.authenticate+gmail-capabilities.txt"),
 				new ImapReplayCommand ("A00000001 NAMESPACE\r\n", "dovecot.namespace.txt"),
@@ -219,6 +218,12 @@ namespace UnitTests.Net.Imap {
 				new ImapReplayCommand ("A00000003 LIST (SPECIAL-USE) \"\" \"*\" RETURN (SUBSCRIBED CHILDREN)\r\n", "dovecot.list-special-use.txt"),
 				new ImapReplayCommand ("A00000004 SELECT INBOX (CONDSTORE)\r\n", "common.select-inbox.txt")
 			};
+		}
+
+		[Test]
+		public void TestArgumentExceptions ()
+		{
+			var commands = CreateFetchSectionCommands ();
 
 			using (var client = new ImapClient () { TagPrefix = 'A' }) {
 				var credentials = new NetworkCredential ("username", "password");
@@ -503,6 +508,17 @@ namespace UnitTests.Net.Imap {
 				Assert.Throws<ArgumentOutOfRangeException> (() => inbox.GetStream (UniqueId.MinValue, bodyPart, 0, -1));
 				Assert.ThrowsAsync<ArgumentOutOfRangeException> (async () => await inbox.GetStreamAsync (UniqueId.MinValue, bodyPart, 0, -1));
 
+				foreach (var value in new[] { "1\r", "1\n", "1\r\n2", "1\0", "1]", "HEADER.FIELDS (\"X-\n\")", "HEADER.FIELDS (\"X)" }) {
+					Assert.That (Assert.Throws<ArgumentException> (() => inbox.GetHeaders (UniqueId.MinValue, value)).ParamName, Is.EqualTo ("partSpecifier"));
+					Assert.ThrowsAsync<ArgumentException> (async () => await inbox.GetHeadersAsync (0, value));
+					Assert.Throws<ArgumentException> (() => inbox.GetBodyPart (0, value));
+					Assert.ThrowsAsync<ArgumentException> (async () => await inbox.GetBodyPartAsync (UniqueId.MinValue, value));
+					Assert.That (Assert.Throws<ArgumentException> (() => inbox.GetStream (UniqueId.MinValue, value)).ParamName, Is.EqualTo ("section"));
+					Assert.ThrowsAsync<ArgumentException> (async () => await inbox.GetStreamAsync (0, value));
+					Assert.Throws<ArgumentException> (() => inbox.GetStream (0, value, 0, 1));
+					Assert.ThrowsAsync<ArgumentException> (async () => await inbox.GetStreamAsync (UniqueId.MinValue, value, 0, 1));
+				}
+
 				// GetStreams
 				Assert.Throws<ArgumentOutOfRangeException> (() => inbox.GetStreams (-1, 0, GetStreamsCallback));
 				Assert.ThrowsAsync<ArgumentOutOfRangeException> (async () => await inbox.GetStreamsAsync (-1, 0, GetStreamsAsyncCallback));
@@ -523,6 +539,45 @@ namespace UnitTests.Net.Imap {
 
 				client.Disconnect (false);
 			}
+		}
+
+		const string HeaderSection = "HEADER.FIELDS (\"X-Rate%\" \"X-\\\"[Id]\")";
+
+		static List<ImapReplayCommand> CreateFetchHeaderSectionCommands (string fetch)
+		{
+			var commands = CreateFetchSectionCommands ();
+			const string headers = "X-Rate%: 10\r\n\r\n";
+			commands.Add (new ImapReplayCommand ($"A00000005 {fetch} (BODY.PEEK[{HeaderSection}])\r\n", Encoding.ASCII.GetBytes (
+				$"* 1 FETCH (UID 1 BODY[{HeaderSection}] {{{headers.Length}}}\r\n{headers})\r\nA00000005 OK FETCH completed.\r\n")));
+			return commands;
+		}
+
+		[Test]
+		public void TestGetStreamHeaderSection ()
+		{
+			using var client = new ImapClient () { TagPrefix = 'A' };
+			client.Connect (new ImapReplayStream (CreateFetchHeaderSectionCommands ("UID FETCH 1"), false), "localhost", 143, SecureSocketOptions.None);
+			client.AuthenticationMechanisms.Clear ();
+			client.Authenticate ("username", "password");
+			client.Inbox.Open (FolderAccess.ReadWrite);
+
+			using var stream = client.Inbox.GetStream (UniqueId.MinValue, HeaderSection);
+			Assert.That (stream.Length, Is.GreaterThan (0));
+			client.Disconnect (false);
+		}
+
+		[Test]
+		public async Task TestGetStreamHeaderSectionAsync ()
+		{
+			using var client = new ImapClient () { TagPrefix = 'A' };
+			await client.ConnectAsync (new ImapReplayStream (CreateFetchHeaderSectionCommands ("FETCH 1"), true), "localhost", 143, SecureSocketOptions.None);
+			client.AuthenticationMechanisms.Clear ();
+			await client.AuthenticateAsync ("username", "password");
+			await client.Inbox.OpenAsync (FolderAccess.ReadWrite);
+
+			using var stream = await client.Inbox.GetStreamAsync (0, HeaderSection);
+			Assert.That (stream.Length, Is.GreaterThan (0));
+			await client.DisconnectAsync (false);
 		}
 
 		[Test]

@@ -2753,8 +2753,7 @@ namespace MailKit.Net.Imap
 			if (!uid.IsValid)
 				throw new ArgumentException ("The uid is invalid.", nameof (uid));
 
-			if (partSpecifier == null)
-				throw new ArgumentNullException (nameof (partSpecifier));
+			BodyPart.ValidatePartSpecifier (partSpecifier);
 
 			CheckState (true, false);
 
@@ -2793,7 +2792,9 @@ namespace MailKit.Net.Imap
 		/// <paramref name="partSpecifier"/> is <see langword="null" />.
 		/// </exception>
 		/// <exception cref="System.ArgumentException">
-		/// <paramref name="uid"/> is invalid.
+		/// <para><paramref name="uid"/> is invalid.</para>
+		/// <para>-or-</para>
+		/// <para><paramref name="partSpecifier"/> is invalid.</para>
 		/// </exception>
 		/// <exception cref="System.ObjectDisposedException">
 		/// The <see cref="ImapClient"/> has been disposed.
@@ -2852,7 +2853,9 @@ namespace MailKit.Net.Imap
 		/// <paramref name="partSpecifier"/> is <see langword="null" />.
 		/// </exception>
 		/// <exception cref="System.ArgumentException">
-		/// <paramref name="uid"/> is invalid.
+		/// <para><paramref name="uid"/> is invalid.</para>
+		/// <para>-or-</para>
+		/// <para><paramref name="partSpecifier"/> is invalid.</para>
 		/// </exception>
 		/// <exception cref="System.ObjectDisposedException">
 		/// The <see cref="ImapClient"/> has been disposed.
@@ -3147,8 +3150,7 @@ namespace MailKit.Net.Imap
 			if (index < 0 || index >= Count)
 				throw new ArgumentOutOfRangeException (nameof (index));
 
-			if (partSpecifier == null)
-				throw new ArgumentNullException (nameof (partSpecifier));
+			BodyPart.ValidatePartSpecifier (partSpecifier);
 
 			CheckState (true, false);
 
@@ -3188,6 +3190,9 @@ namespace MailKit.Net.Imap
 		/// </exception>
 		/// <exception cref="System.ArgumentNullException">
 		/// <paramref name="partSpecifier"/> is <see langword="null" />.
+		/// </exception>
+		/// <exception cref="System.ArgumentException">
+		/// <paramref name="partSpecifier"/> is invalid.
 		/// </exception>
 		/// <exception cref="System.ObjectDisposedException">
 		/// The <see cref="ImapClient"/> has been disposed.
@@ -3247,6 +3252,9 @@ namespace MailKit.Net.Imap
 		/// </exception>
 		/// <exception cref="System.ArgumentNullException">
 		/// <paramref name="partSpecifier"/> is <see langword="null" />.
+		/// </exception>
+		/// <exception cref="System.ArgumentException">
+		/// <paramref name="partSpecifier"/> is invalid.
 		/// </exception>
 		/// <exception cref="System.ObjectDisposedException">
 		/// The <see cref="ImapClient"/> has been disposed.
@@ -3677,8 +3685,7 @@ namespace MailKit.Net.Imap
 			if (!uid.IsValid)
 				throw new ArgumentException ("The uid is invalid.", nameof (uid));
 
-			if (partSpecifier == null)
-				throw new ArgumentNullException (nameof (partSpecifier));
+			BodyPart.ValidatePartSpecifier (partSpecifier);
 
 			CheckState (true, false);
 
@@ -3745,7 +3752,9 @@ namespace MailKit.Net.Imap
 		/// <paramref name="partSpecifier"/> is <see langword="null" />.
 		/// </exception>
 		/// <exception cref="System.ArgumentException">
-		/// <paramref name="uid"/> is invalid.
+		/// <para><paramref name="uid"/> is invalid.</para>
+		/// <para>-or-</para>
+		/// <para><paramref name="partSpecifier"/> is invalid.</para>
 		/// </exception>
 		/// <exception cref="System.ObjectDisposedException">
 		/// The <see cref="ImapClient"/> has been disposed.
@@ -3816,7 +3825,9 @@ namespace MailKit.Net.Imap
 		/// <paramref name="partSpecifier"/> is <see langword="null" />.
 		/// </exception>
 		/// <exception cref="System.ArgumentException">
-		/// <paramref name="uid"/> is invalid.
+		/// <para><paramref name="uid"/> is invalid.</para>
+		/// <para>-or-</para>
+		/// <para><paramref name="partSpecifier"/> is invalid.</para>
 		/// </exception>
 		/// <exception cref="System.ObjectDisposedException">
 		/// The <see cref="ImapClient"/> has been disposed.
@@ -3988,8 +3999,7 @@ namespace MailKit.Net.Imap
 			if (index < 0 || index >= Count)
 				throw new ArgumentOutOfRangeException (nameof (index));
 
-			if (partSpecifier == null)
-				throw new ArgumentNullException (nameof (partSpecifier));
+			BodyPart.ValidatePartSpecifier (partSpecifier);
 
 			CheckState (true, false);
 
@@ -4042,6 +4052,9 @@ namespace MailKit.Net.Imap
 		/// <param name="progress">The progress reporting mechanism.</param>
 		/// <exception cref="System.ArgumentNullException">
 		/// <paramref name="partSpecifier"/> is <see langword="null" />.
+		/// </exception>
+		/// <exception cref="System.ArgumentException">
+		/// <paramref name="partSpecifier"/> is invalid.
 		/// </exception>
 		/// <exception cref="System.ArgumentOutOfRangeException">
 		/// <paramref name="index"/> is out of range.
@@ -4110,6 +4123,9 @@ namespace MailKit.Net.Imap
 		/// <param name="progress">The progress reporting mechanism.</param>
 		/// <exception cref="System.ArgumentNullException">
 		/// <paramref name="partSpecifier"/> is <see langword="null" />.
+		/// </exception>
+		/// <exception cref="System.ArgumentException">
+		/// <paramref name="partSpecifier"/> is invalid.
 		/// </exception>
 		/// <exception cref="System.ArgumentOutOfRangeException">
 		/// <paramref name="index"/> is out of range.
@@ -4603,18 +4619,39 @@ namespace MailKit.Net.Imap
 			}
 		}
 
+		static void ValidateSection (string section)
+		{
+			if (section == null)
+				throw new ArgumentNullException (nameof (section));
+
+			// Brackets in quoted HEADER.FIELDS names are data, not section delimiters.
+			bool quoted = false, escaped = false;
+
+			foreach (char c in section) {
+				if (c < ' ' || c > '~' || (!quoted && (c == '[' || c == ']')))
+					throw new ArgumentException ("Invalid character in section.", nameof (section));
+
+				if (escaped)
+					escaped = false;
+				else if (c == '"')
+					quoted = !quoted;
+				else if (quoted && c == '\\')
+					escaped = true;
+			}
+
+			if (quoted)
+				throw new ArgumentException ("Unterminated quoted string in section.", nameof (section));
+		}
+
 		ImapCommand QueueGetStreamCommand (UniqueId uid, string section, CancellationToken cancellationToken, ITransferProgress? progress, out FetchStreamContext ctx)
 		{
 			if (!uid.IsValid)
 				throw new ArgumentException ("The uid is invalid.", nameof (uid));
 
-			if (section == null)
-				throw new ArgumentNullException (nameof (section));
-
+			ValidateSection (section);
 			CheckState (true, false);
 
-			var command = string.Format ("UID FETCH {0} (BODY.PEEK[{1}])\r\n", uid, section);
-			var ic = new ImapCommand (Engine, cancellationToken, this, command);
+			var ic = new ImapCommand (Engine, cancellationToken, this, "UID FETCH %u (BODY.PEEK[%s])\r\n", uid.Id, section);
 			ic.RegisterUntaggedHandler ("FETCH", FetchStreamHandler);
 			ic.UserData = ctx = new FetchStreamContext (progress);
 
@@ -4627,7 +4664,7 @@ namespace MailKit.Net.Imap
 		{
 			ProcessFetchResponse (ic);
 
-			if (!ctx.TryGetSection (uid, section, out var s, true))
+			if (!ctx.TryGetSection (uid, MimeUtils.Unquote (section), out var s, true))
 				throw new MessageNotFoundException ("The IMAP server did not return the requested stream.");
 
 			return s.Stream;
@@ -4650,7 +4687,9 @@ namespace MailKit.Net.Imap
 		/// <param name="cancellationToken">The cancellation token.</param>
 		/// <param name="progress">The progress reporting mechanism.</param>
 		/// <exception cref="System.ArgumentException">
-		/// <paramref name="uid"/> is invalid.
+		/// <para><paramref name="uid"/> is invalid.</para>
+		/// <para>-or-</para>
+		/// <para><paramref name="section"/> is invalid.</para>
 		/// </exception>
 		/// <exception cref="System.ArgumentNullException">
 		/// <paramref name="section"/> is <see langword="null" />.
@@ -4712,7 +4751,9 @@ namespace MailKit.Net.Imap
 		/// <param name="cancellationToken">The cancellation token.</param>
 		/// <param name="progress">The progress reporting mechanism.</param>
 		/// <exception cref="System.ArgumentException">
-		/// <paramref name="uid"/> is invalid.
+		/// <para><paramref name="uid"/> is invalid.</para>
+		/// <para>-or-</para>
+		/// <para><paramref name="section"/> is invalid.</para>
 		/// </exception>
 		/// <exception cref="System.ArgumentNullException">
 		/// <paramref name="section"/> is <see langword="null" />.
@@ -4762,8 +4803,7 @@ namespace MailKit.Net.Imap
 			if (!uid.IsValid)
 				throw new ArgumentException ("The uid is invalid.", nameof (uid));
 
-			if (section == null)
-				throw new ArgumentNullException (nameof (section));
+			ValidateSection (section);
 
 			if (offset < 0)
 				throw new ArgumentOutOfRangeException (nameof (offset));
@@ -4779,10 +4819,7 @@ namespace MailKit.Net.Imap
 				return false;
 			}
 
-			var range = string.Format (CultureInfo.InvariantCulture, "{0}.{1}", offset, count);
-			var command = string.Format ("UID FETCH {0} (BODY.PEEK[{1}]<{2}>)\r\n", uid, section, range);
-			
-			ic = new ImapCommand (Engine, cancellationToken, this, command);
+			ic = new ImapCommand (Engine, cancellationToken, this, "UID FETCH %u (BODY.PEEK[%s]<%d.%d>)\r\n", uid.Id, section, offset, count);
 			ic.RegisterUntaggedHandler ("FETCH", FetchStreamHandler);
 			ic.UserData = ctx = new FetchStreamContext (progress);
 
@@ -4810,7 +4847,9 @@ namespace MailKit.Net.Imap
 		/// <param name="cancellationToken">The cancellation token.</param>
 		/// <param name="progress">The progress reporting mechanism.</param>
 		/// <exception cref="System.ArgumentException">
-		/// <paramref name="uid"/> is invalid.
+		/// <para><paramref name="uid"/> is invalid.</para>
+		/// <para>-or-</para>
+		/// <para><paramref name="section"/> is invalid.</para>
 		/// </exception>
 		/// <exception cref="System.ArgumentNullException">
 		/// <paramref name="section"/> is <see langword="null" />.
@@ -4880,7 +4919,9 @@ namespace MailKit.Net.Imap
 		/// <param name="cancellationToken">The cancellation token.</param>
 		/// <param name="progress">The progress reporting mechanism.</param>
 		/// <exception cref="System.ArgumentException">
-		/// <paramref name="uid"/> is invalid.
+		/// <para><paramref name="uid"/> is invalid.</para>
+		/// <para>-or-</para>
+		/// <para><paramref name="section"/> is invalid.</para>
 		/// </exception>
 		/// <exception cref="System.ArgumentNullException">
 		/// <paramref name="section"/> is <see langword="null" />.
@@ -4936,14 +4977,10 @@ namespace MailKit.Net.Imap
 			if (index < 0 || index >= Count)
 				throw new ArgumentOutOfRangeException (nameof (index));
 
-			if (section == null)
-				throw new ArgumentNullException (nameof (section));
-
+			ValidateSection (section);
 			CheckState (true, false);
 
-			var seqid = (index + 1).ToString (CultureInfo.InvariantCulture);
-			var command = string.Format ("FETCH {0} (BODY.PEEK[{1}])\r\n", seqid, section);
-			var ic = new ImapCommand (Engine, cancellationToken, this, command);
+			var ic = new ImapCommand (Engine, cancellationToken, this, "FETCH %d (BODY.PEEK[%s])\r\n", index + 1, section);
 			ic.RegisterUntaggedHandler ("FETCH", FetchStreamHandler);
 			ic.UserData = ctx = new FetchStreamContext (progress);
 
@@ -4956,7 +4993,7 @@ namespace MailKit.Net.Imap
 		{
 			ProcessFetchResponse (ic);
 
-			if (!ctx.TryGetSection (index, section, out var sect, true))
+			if (!ctx.TryGetSection (index, MimeUtils.Unquote (section), out var sect, true))
 				throw new MessageNotFoundException ("The IMAP server did not return the requested stream.");
 
 			return sect.Stream;
@@ -4977,6 +5014,9 @@ namespace MailKit.Net.Imap
 		/// <param name="progress">The progress reporting mechanism.</param>
 		/// <exception cref="System.ArgumentNullException">
 		/// <paramref name="section"/> is <see langword="null" />.
+		/// </exception>
+		/// <exception cref="System.ArgumentException">
+		/// <paramref name="section"/> is invalid.
 		/// </exception>
 		/// <exception cref="System.ArgumentOutOfRangeException">
 		/// <paramref name="index"/> is out of range.
@@ -5037,6 +5077,9 @@ namespace MailKit.Net.Imap
 		/// <exception cref="System.ArgumentNullException">
 		/// <paramref name="section"/> is <see langword="null" />.
 		/// </exception>
+		/// <exception cref="System.ArgumentException">
+		/// <paramref name="section"/> is invalid.
+		/// </exception>
 		/// <exception cref="System.ArgumentOutOfRangeException">
 		/// <paramref name="index"/> is out of range.
 		/// </exception>
@@ -5085,8 +5128,7 @@ namespace MailKit.Net.Imap
 			if (index < 0 || index >= Count)
 				throw new ArgumentOutOfRangeException (nameof (index));
 
-			if (section == null)
-				throw new ArgumentNullException (nameof (section));
+			ValidateSection (section);
 
 			if (offset < 0)
 				throw new ArgumentOutOfRangeException (nameof (offset));
@@ -5102,11 +5144,7 @@ namespace MailKit.Net.Imap
 				return false;
 			}
 
-			var seqid = (index + 1).ToString (CultureInfo.InvariantCulture);
-			var range = string.Format (CultureInfo.InvariantCulture, "{0}.{1}", offset, count);
-			var command = string.Format ("FETCH {0} (BODY.PEEK[{1}]<{2}>)\r\n", seqid, section, range);
-
-			ic = new ImapCommand (Engine, cancellationToken, this, command);
+			ic = new ImapCommand (Engine, cancellationToken, this, "FETCH %d (BODY.PEEK[%s]<%d.%d>)\r\n", index + 1, section, offset, count);
 			ic.RegisterUntaggedHandler ("FETCH", FetchStreamHandler);
 			ic.UserData = ctx = new FetchStreamContext (progress);
 
@@ -5135,6 +5173,9 @@ namespace MailKit.Net.Imap
 		/// <param name="progress">The progress reporting mechanism.</param>
 		/// <exception cref="System.ArgumentNullException">
 		/// <paramref name="section"/> is <see langword="null" />.
+		/// </exception>
+		/// <exception cref="System.ArgumentException">
+		/// <paramref name="section"/> is invalid.
 		/// </exception>
 		/// <exception cref="System.ArgumentOutOfRangeException">
 		/// <para><paramref name="index"/> is out of range.</para>
@@ -5204,6 +5245,9 @@ namespace MailKit.Net.Imap
 		/// <param name="progress">The progress reporting mechanism.</param>
 		/// <exception cref="System.ArgumentNullException">
 		/// <paramref name="section"/> is <see langword="null" />.
+		/// </exception>
+		/// <exception cref="System.ArgumentException">
+		/// <paramref name="section"/> is invalid.
 		/// </exception>
 		/// <exception cref="System.ArgumentOutOfRangeException">
 		/// <para><paramref name="index"/> is out of range.</para>

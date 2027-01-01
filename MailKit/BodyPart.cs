@@ -160,6 +160,26 @@ namespace MailKit {
 		/// </exception>
 		public abstract void Accept (BodyPartVisitor visitor);
 
+		internal static void ValidatePartSpecifier (string partSpecifier)
+		{
+			if (partSpecifier == null)
+				throw new ArgumentNullException (nameof (partSpecifier));
+
+			char pc = '\0';
+
+			for (int i = 0; i < partSpecifier.Length; i++) {
+				char c = partSpecifier[i];
+
+				if (!((c >= '0' && c <= '9') || c == '.') || (c == '.' && (pc == '.' || pc == '\0')))
+					throw new ArgumentException ("Invalid part-specifier.", nameof (partSpecifier));
+
+				pc = c;
+			}
+
+			if (pc == '.')
+				throw new ArgumentException ("Invalid part-specifier.", nameof (partSpecifier));
+		}
+
 		internal static void Encode (StringBuilder builder, uint value)
 		{
 			builder.Append (value.ToString (CultureInfo.InvariantCulture));
